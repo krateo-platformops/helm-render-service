@@ -9,7 +9,7 @@ on:
 # there is no crds-subchart publish step.
 jobs:
   build:
-    uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@f6185ef0a8161a4201217d6ce0953718fc736fe0 # 1.1.0
+    uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@705b79c738b9ccb78b5070abfe344d3b18850e44 # 2.2.0
     permissions:
       contents: read
       packages: write
