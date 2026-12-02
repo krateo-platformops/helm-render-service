@@ -124,6 +124,10 @@ type renderSuccess struct {
 	// Lookups is present only when the request carried lookupStubs: every
 	// distinct lookup the chart made, and whether a stub answered it.
 	Lookups []render.LookupCall `json:"lookups,omitempty"`
+	// Digest is the OCI manifest digest of the pulled chart ("sha256:..."):
+	// the chart's identity for OCI sources. Omitted for non-OCI sources
+	// (inline files, .tgz URL, helm repository), whose identity is the version.
+	Digest string `json:"digest,omitempty"`
 }
 
 // chartSpec merges the three accepted chart-source spellings (chart{...},
@@ -203,6 +207,7 @@ func (s *server) handleRender(w http.ResponseWriter, r *http.Request) {
 		ValuesSchema: result.ValuesSchema,
 		Notes:        result.Notes,
 		Lookups:      result.Lookups,
+		Digest:       result.Digest,
 	})
 }
 
@@ -252,17 +257,22 @@ func (s *server) handleDiff(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) renderOne(ctx context.Context, spec render.ChartSpec, values map[string]interface{}, releaseName, namespace string, stubs []render.LookupStub) (*render.Result, error) {
-	ch, err := s.loader.Load(ctx, spec)
+	ch, digest, err := s.loader.Load(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
-	return render.Render(ctx, ch, values, render.Options{
+	res, err := render.Render(ctx, ch, values, render.Options{
 		ReleaseName:    releaseName,
 		Namespace:      namespace,
 		KubeVersion:    s.cfg.KubeVersion,
 		MaxOutputBytes: s.cfg.MaxOutputBytes,
 		LookupStubs:    stubs,
 	})
+	if err != nil {
+		return nil, err
+	}
+	res.Digest = digest
+	return res, nil
 }
 
 // decode reads the JSON body with the request-size guardrail applied.

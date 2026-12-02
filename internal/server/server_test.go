@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -560,13 +562,19 @@ type fakeOCIPuller struct {
 	pulled []string
 }
 
-func (f *fakeOCIPuller) Pull(_ context.Context, ref string) ([]byte, error) {
+func (f *fakeOCIPuller) Pull(_ context.Context, ref string) ([]byte, string, error) {
 	f.pulled = append(f.pulled, ref)
 	data, ok := f.charts[ref]
 	if !ok {
-		return nil, errors.New("manifest unknown: " + ref)
+		return nil, "", errors.New("manifest unknown: " + ref)
 	}
-	return data, nil
+	return data, fakeDigest(data), nil
+}
+
+// fakeDigest stands in for the registry's manifest digest.
+func fakeDigest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func TestRenderFromOCIViaFakePuller(t *testing.T) {

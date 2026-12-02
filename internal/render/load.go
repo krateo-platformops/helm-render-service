@@ -22,10 +22,12 @@ import (
 const defaultMaxChartBytes = 20 << 20 // 20 MiB
 
 // OCIPuller fetches a packaged chart archive from an OCI registry. ref is a
-// helm OCI reference without the oci:// prefix ("host/path:tag"). It exists
-// as an interface so the network path can be faked in tests.
+// helm OCI reference without the oci:// prefix ("host/path:tag"). It returns
+// the archive bytes and the OCI manifest digest ("sha256:...") the reference
+// resolved to. It exists as an interface so the network path can be faked in
+// tests.
 type OCIPuller interface {
-	Pull(ctx context.Context, ref string) ([]byte, error)
+	Pull(ctx context.Context, ref string) (data []byte, digest string, err error)
 }
 
 // registryPuller is the production OCIPuller (anonymous pulls, helm SDK
@@ -33,30 +35,34 @@ type OCIPuller interface {
 // in a goroutine and is abandoned when ctx expires.
 type registryPuller struct{}
 
-func (registryPuller) Pull(ctx context.Context, ref string) ([]byte, error) {
+func (registryPuller) Pull(ctx context.Context, ref string) ([]byte, string, error) {
 	type outcome struct {
-		data []byte
-		err  error
+		data   []byte
+		digest string
+		err    error
 	}
 	done := make(chan outcome, 1)
 	go func() {
 		client, err := registry.NewClient()
 		if err != nil {
-			done <- outcome{nil, fmt.Errorf("create registry client: %w", err)}
+			done <- outcome{err: fmt.Errorf("create registry client: %w", err)}
 			return
 		}
 		res, err := client.Pull(ref, registry.PullOptWithChart(true))
 		if err != nil {
-			done <- outcome{nil, err}
+			done <- outcome{err: err}
 			return
 		}
-		done <- outcome{res.Chart.Data, nil}
+		// Manifest.Digest is the digest of the OCI manifest the reference
+		// resolved to: the chart's identity in the registry (Chart.Digest, by
+		// contrast, is the digest of the chart layer blob).
+		done <- outcome{data: res.Chart.Data, digest: res.Manifest.Digest}
 	}()
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, "", ctx.Err()
 	case o := <-done:
-		return o.data, o.err
+		return o.data, o.digest, o.err
 	}
 }
 
@@ -80,21 +86,33 @@ type Loader struct {
 	AllowHTTP bool
 }
 
-// Load resolves and loads the chart designated by spec.
-func (l *Loader) Load(ctx context.Context, spec ChartSpec) (*chart.Chart, error) {
+// Load resolves and loads the chart designated by spec. The returned digest
+// is the OCI manifest digest of the pulled chart; it is "" for every non-OCI
+// source (inline files, .tgz URL, helm repository), whose identity is the
+// chart version.
+func (l *Loader) Load(ctx context.Context, spec ChartSpec) (*chart.Chart, string, error) {
 	if err := spec.Validate(l.AllowHTTP); err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	var (
+		ch     *chart.Chart
+		digest string
+		err    error
+	)
 	switch {
 	case len(spec.Files) > 0:
-		return loadInline(spec.Files)
+		ch, err = loadInline(spec.Files)
 	case strings.HasPrefix(spec.URL, "oci://"):
-		return l.loadOCI(ctx, spec)
+		ch, digest, err = l.loadOCI(ctx, spec)
 	case spec.Repo != "":
-		return l.loadFromRepo(ctx, spec)
+		ch, err = l.loadFromRepo(ctx, spec)
 	default:
-		return l.loadTgzURL(ctx, spec.URL)
+		ch, err = l.loadTgzURL(ctx, spec.URL)
 	}
+	if err != nil {
+		return nil, "", err
+	}
+	return ch, digest, nil
 }
 
 // loadInline builds a chart from an inline file tree.
@@ -150,24 +168,24 @@ func loadInline(files []ChartFile) (*chart.Chart, error) {
 }
 
 // loadOCI pulls a chart from an OCI registry (anonymous in v0).
-func (l *Loader) loadOCI(ctx context.Context, spec ChartSpec) (*chart.Chart, error) {
+func (l *Loader) loadOCI(ctx context.Context, spec ChartSpec) (*chart.Chart, string, error) {
 	ref := strings.TrimPrefix(spec.URL, "oci://")
 	if spec.Version != "" && !lastSegmentHasTag(ref) {
 		ref += ":" + spec.Version
 	}
 
-	data, err := l.oci().Pull(ctx, ref)
+	data, digest, err := l.oci().Pull(ctx, ref)
 	if err != nil {
-		return nil, fmt.Errorf("pull %s: %w", spec.URL, err)
+		return nil, "", fmt.Errorf("pull %s: %w", spec.URL, err)
 	}
 	if int64(len(data)) > l.maxBytes() {
-		return nil, fmt.Errorf("chart %s exceeds the %d byte limit", spec.URL, l.maxBytes())
+		return nil, "", fmt.Errorf("chart %s exceeds the %d byte limit", spec.URL, l.maxBytes())
 	}
 	ch, err := loader.LoadArchive(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("load chart archive from %s: %w", spec.URL, err)
+		return nil, "", fmt.Errorf("load chart archive from %s: %w", spec.URL, err)
 	}
-	return ch, nil
+	return ch, digest, nil
 }
 
 // lastSegmentHasTag reports whether the final path segment of an OCI

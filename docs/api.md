@@ -104,6 +104,12 @@ most 256 stubs; each needs `apiVersion` and `kind` (else `400`). Without
   Objects keep helm's rendering order; CRDs are included; hook manifests are
   included (rendered, never executed).
 
+  For an `oci://` chart the body also carries `"digest": "sha256:…"`, the OCI
+  manifest digest the reference resolved to (the chart's identity: a tag can
+  move, the digest cannot). It is omitted for every other source (inline files,
+  `.tgz` URL, helm repository index): for those, the identity is the chart
+  version.
+
 - `200` render failure — `{"error": "<helm error text>"}` (bad values against
   the chart schema, template `fail`, unreachable/oversized chart, missing
   vendored dependency, timeout, …).
