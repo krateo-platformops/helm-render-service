@@ -52,7 +52,7 @@ func TestGuardedDialContext_BlocksLoopback(t *testing.T) {
 // the request.
 func TestLoad_RejectsPrivateURL(t *testing.T) {
 	l := &Loader{} // AllowHTTP=false → production SSRF guard active
-	_, err := l.Load(context.Background(), ChartSpec{URL: "https://127.0.0.1/chart.tgz"})
+	_, _, err := l.Load(context.Background(), ChartSpec{URL: "https://127.0.0.1/chart.tgz"})
 	if err == nil || !strings.Contains(err.Error(), "SSRF guard") {
 		t.Fatalf("Load(private url) = %v, want SSRF-guard error", err)
 	}

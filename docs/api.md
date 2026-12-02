@@ -67,7 +67,8 @@ most 256 stubs; each needs `apiVersion` and `kind` (else `400`). Without
   },
   "values": {},
   "releaseName": "preview",
-  "namespace": "default"
+  "namespace": "default",
+  "includeFiles": ["cmp/descriptor.yaml"]   // optional, see "Reading chart files and the chart digest"
 }
 
 // Mode 2: inline chart tree (builder drafts)
@@ -104,12 +105,50 @@ most 256 stubs; each needs `apiVersion` and `kind` (else `400`). Without
   Objects keep helm's rendering order; CRDs are included; hook manifests are
   included (rendered, never executed).
 
+  When the request carries `includeFiles`, the body also has `digest`, `files`
+  and `missingFiles` (next section).
+
 - `200` render failure — `{"error": "<helm error text>"}` (bad values against
   the chart schema, template `fail`, unreachable/oversized chart, missing
   vendored dependency, timeout, …).
 - `400` — `{"error": "…"}` malformed JSON / invalid chart spec / rejected URL
-  scheme / more than one input mode / invalid release name.
+  scheme / more than one input mode / invalid release name / invalid
+  `includeFiles` path.
+- `422` — `{"error": "…"}` the requested `includeFiles` exceed the size caps.
 - `413` — `{"error": "…"}` request body over `HRS_MAX_REQUEST_BYTES`.
+
+### Reading chart files and the chart digest (`includeFiles`)
+
+Opt-in. Add `"includeFiles": ["<chart-relative path>", …]` to a `/render`
+request to read static files out of the chart and learn which OCI artifact was
+rendered. **Without the field the response is byte-identical to before** (no
+`digest`, `files` or `missingFiles`). Sending an empty list (`[]`) opts in to
+`digest` alone.
+
+```jsonc
+{
+  "objects": [ … ],
+  "digest": "sha256:…",                       // OCI manifest digest; OCI sources only
+  "files": [ {"path": "cmp/descriptor.yaml", "content": "kind: …\n"} ],  // requested paths found, request order
+  "missingFiles": ["cmp/other.yaml"]          // requested paths absent from the chart (not an error)
+}
+```
+
+- **Paths** are exact and chart-relative, using `/`. Globs (`* ? [ ] { }`),
+  `..`, absolute paths, backslashes, empty or non-normalised spellings (`./a`,
+  `a//b`, `a/`) are rejected with `400`. Duplicates are collapsed.
+- **What can be read.** Helm's "miscellaneous" chart files: anything not
+  `Chart.yaml`, `Chart.lock`, `values.yaml`, `values.schema.json`, under
+  `templates/`, or inside a subchart under `charts/`. Those paths are reported
+  in `missingFiles`. The content is returned as a JSON string, so it should be
+  UTF-8 text.
+- **Caps.** 256 KiB per file and 1 MiB in total (only files present count);
+  past either the response is `422`.
+- **`digest`** is the OCI manifest digest the reference resolved to (the
+  `Manifest.Digest` of the helm registry pull result). It is omitted for
+  non-OCI sources (inline files, `.tgz` URL, helm repository index): for those,
+  the chart's identity is its version.
+- `/diff` does not take `includeFiles` and its response is unchanged.
 
 ## `POST /diff`
 

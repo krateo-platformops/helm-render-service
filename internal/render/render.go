@@ -59,6 +59,9 @@ type Result struct {
 	// Lookups lists every distinct lookup a stubbed render made; nil for a
 	// render without stubs.
 	Lookups []LookupCall `json:"lookups,omitempty"`
+	// Digest is the OCI manifest digest of the pulled chart; "" for non-OCI
+	// sources. Set by the caller that loaded the chart, not by Render.
+	Digest string `json:"digest,omitempty"`
 }
 
 // Render renders ch against values with `helm template` semantics

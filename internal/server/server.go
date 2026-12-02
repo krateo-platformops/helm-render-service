@@ -114,6 +114,11 @@ type renderRequest struct {
 	// LookupStubs answer the chart's `lookup` calls for a PREVIEW (see
 	// render.LookupStub). Absent or empty: `helm template` semantics.
 	LookupStubs []render.LookupStub `json:"lookupStubs,omitempty"`
+	// IncludeFiles opts in to returning chart files verbatim: a list of exact
+	// chart-relative paths (no globs, no "..", not absolute). Presence of the
+	// field (even as []) is the opt-in that also turns on digest in the
+	// response; absent, the response is byte-identical to before.
+	IncludeFiles []string `json:"includeFiles,omitempty"`
 }
 
 // renderSuccess is the 200 body of a successful POST /render.
@@ -124,6 +129,14 @@ type renderSuccess struct {
 	// Lookups is present only when the request carried lookupStubs: every
 	// distinct lookup the chart made, and whether a stub answered it.
 	Lookups []render.LookupCall `json:"lookups,omitempty"`
+	// Digest is the OCI manifest digest of the pulled chart ("sha256:..."),
+	// returned only when the request opted in with includeFiles. Omitted for
+	// non-OCI sources, whose identity is the chart version.
+	Digest string `json:"digest,omitempty"`
+	// Files are the requested includeFiles that exist in the chart, and
+	// MissingFiles those that do not. Both are omitted without includeFiles.
+	Files        []render.ChartFile `json:"files,omitempty"`
+	MissingFiles []string           `json:"missingFiles,omitempty"`
 }
 
 // chartSpec merges the three accepted chart-source spellings (chart{...},
@@ -186,12 +199,21 @@ func (s *server) handleRender(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := render.ValidateIncludePaths(req.IncludeFiles); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RenderTimeout)
 	defer cancel()
 
-	result, err := s.renderOne(ctx, spec, req.Values, req.ReleaseName, req.Namespace, req.LookupStubs)
+	result, extra, err := s.renderOne(ctx, spec, req.Values, req.ReleaseName, req.Namespace, req.LookupStubs, req.IncludeFiles)
 	if err != nil {
+		var tooLarge *render.FileTooLargeError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusUnprocessableEntity, tooLarge.Error())
+			return
+		}
 		// A chart that fails to fetch, load or render is data, not a server
 		// error: 200 with the error string so api-step callers (snowplow)
 		// can surface it as widget data.
@@ -203,6 +225,9 @@ func (s *server) handleRender(w http.ResponseWriter, r *http.Request) {
 		ValuesSchema: result.ValuesSchema,
 		Notes:        result.Notes,
 		Lookups:      result.Lookups,
+		Digest:       result.Digest,
+		Files:        extra.files,
+		MissingFiles: extra.missing,
 	})
 }
 
@@ -238,12 +263,12 @@ func (s *server) handleDiff(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RenderTimeout)
 	defer cancel()
 
-	baseRes, err := s.renderOne(ctx, req.Base, req.Values, req.ReleaseName, req.Namespace, nil)
+	baseRes, _, err := s.renderOne(ctx, req.Base, req.Values, req.ReleaseName, req.Namespace, nil, nil)
 	if err != nil {
 		writeJSON(w, http.StatusOK, errorResponse{Error: s.renderErrorText(err, "base: ")})
 		return
 	}
-	headRes, err := s.renderOne(ctx, req.Head, req.Values, req.ReleaseName, req.Namespace, nil)
+	headRes, _, err := s.renderOne(ctx, req.Head, req.Values, req.ReleaseName, req.Namespace, nil, nil)
 	if err != nil {
 		writeJSON(w, http.StatusOK, errorResponse{Error: s.renderErrorText(err, "head: ")})
 		return
@@ -251,18 +276,38 @@ func (s *server) handleDiff(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, diff.Compute(baseRes, headRes))
 }
 
-func (s *server) renderOne(ctx context.Context, spec render.ChartSpec, values map[string]interface{}, releaseName, namespace string, stubs []render.LookupStub) (*render.Result, error) {
-	ch, err := s.loader.Load(ctx, spec)
+// includedFiles is the includeFiles outcome of one renderOne.
+type includedFiles struct {
+	files   []render.ChartFile
+	missing []string
+}
+
+func (s *server) renderOne(ctx context.Context, spec render.ChartSpec, values map[string]interface{}, releaseName, namespace string, stubs []render.LookupStub, include []string) (*render.Result, includedFiles, error) {
+	ch, digest, err := s.loader.Load(ctx, spec)
 	if err != nil {
-		return nil, err
+		return nil, includedFiles{}, err
 	}
-	return render.Render(ctx, ch, values, render.Options{
+	var extra includedFiles
+	if len(include) > 0 {
+		extra.files, extra.missing, err = render.ExtractFiles(ch, include)
+		if err != nil {
+			return nil, includedFiles{}, err
+		}
+	}
+	res, err := render.Render(ctx, ch, values, render.Options{
 		ReleaseName:    releaseName,
 		Namespace:      namespace,
 		KubeVersion:    s.cfg.KubeVersion,
 		MaxOutputBytes: s.cfg.MaxOutputBytes,
 		LookupStubs:    stubs,
 	})
+	if err != nil {
+		return nil, includedFiles{}, err
+	}
+	if include != nil {
+		res.Digest = digest
+	}
+	return res, extra, nil
 }
 
 // decode reads the JSON body with the request-size guardrail applied.
