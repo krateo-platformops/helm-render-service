@@ -22,10 +22,15 @@ on:
 
 jobs:
   release-oci:
-    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@f6185ef0a8161a4201217d6ce0953718fc736fe0 # 1.1.0
+    # index_channel is required from release-oci 2.0.0 (a missing required workflow_call input fails the
+    # whole run at startup, even when the calling job's if: is false). helm-render-service's charts are
+    # installed by the installer and never indexed, so: none. 'none' needs no publish token.
+    # dry_run is left at its default (auto, from 3.0.0): a tag push publishes, a manual run is a dry run.
+    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@b963a32a7dc993fb2b342f4b5caed765e6ec2fea # 3.8.0
     permissions:
       contents: read
       packages: write
     with:
       chart_version: ${{ github.event.inputs.chart_version || '' }}
       app_version: ${{ github.event.inputs.app_version || '' }}
+      index_channel: none
