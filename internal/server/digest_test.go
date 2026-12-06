@@ -67,8 +67,9 @@ func TestDigestOmittedForNonOCISources(t *testing.T) {
 	}
 }
 
-// digest is the only change to a /render body: stripped of it, the responses are
-// byte-identical to what unmodified origin/main returned (goldens captured there).
+// digest, values and annotations are the only additions to a /render body: the
+// goldens are what unmodified origin/main returned plus the "values" and
+// "annotations" members appended after the existing ones.
 func TestRenderResponseOtherwiseByteIdentical(t *testing.T) {
 	rec := post(t, newHandler(t), "/render", map[string]interface{}{
 		"rawTemplates": tinyChart(), "values": map[string]interface{}{"who": "golden"},
@@ -83,6 +84,6 @@ func TestRenderResponseOtherwiseByteIdentical(t *testing.T) {
 	rec = post(t, newHandlerWith(t, server.Config{OCIPuller: fake}), "/render", ociRenderBody())
 	stripped := regexp.MustCompile(`,"digest":"sha256:[0-9a-f]{64}"`).ReplaceAll(rec.Body.Bytes(), nil)
 	if want := readGolden(t, "render-oci.json"); !bytes.Equal(stripped, want) {
-		t.Errorf("oci response changed beyond digest:\n got %s\nwant %s", stripped, want)
+		t.Errorf("oci response changed beyond digest/values/annotations:\n got %s\nwant %s", stripped, want)
 	}
 }

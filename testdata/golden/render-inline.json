@@ -1,1 +1,1 @@
-{"objects":[{"apiVersion":"v1","kind":"ConfigMap","name":"render-hello","namespace":"default","yaml":"# Source: tiny/templates/cm.yaml\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: render-hello\n  namespace: default\ndata:\n  greeting: hello golden\n"}]}
+{"objects":[{"apiVersion":"v1","kind":"ConfigMap","name":"render-hello","namespace":"default","yaml":"# Source: tiny/templates/cm.yaml\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: render-hello\n  namespace: default\ndata:\n  greeting: hello golden\n"}],"values":{"who":"world"},"annotations":{}}
