@@ -56,6 +56,11 @@ type Result struct {
 	Manifests    []Manifest      `json:"manifests"`
 	ValuesSchema json.RawMessage `json:"valuesSchema"` // null when the chart has no values.schema.json
 	Notes        *string         `json:"notes"`        // null when the chart has no NOTES.txt
+	// Values is the chart's own DEFAULT values (its values.yaml as loaded),
+	// never merged with the request's values. Always non-nil.
+	Values map[string]interface{} `json:"values"`
+	// Annotations is Chart.yaml metadata.annotations. Always non-nil.
+	Annotations map[string]string `json:"annotations"`
 	// Lookups lists every distinct lookup a stubbed render made; nil for a
 	// render without stubs.
 	Lookups []LookupCall `json:"lookups,omitempty"`
@@ -236,7 +241,16 @@ func checkOutputSize(rel *release.Release, maxBytes int64) error {
 }
 
 func buildResult(ch *chart.Chart, rel *release.Release) *Result {
-	res := &Result{Manifests: []Manifest{}}
+	res := &Result{
+		Manifests:   []Manifest{},
+		Values:      defaultValues(ch),
+		Annotations: map[string]string{},
+	}
+	if ch.Metadata != nil {
+		for k, v := range ch.Metadata.Annotations {
+			res.Annotations[k] = v
+		}
+	}
 
 	for _, doc := range splitDocs(rel.Manifest) {
 		if m, ok := parseManifest(doc); ok {
@@ -263,6 +277,24 @@ func buildResult(ch *chart.Chart, rel *release.Release) *Result {
 		}
 	}
 	return res
+}
+
+// defaultValues returns a deep copy of the chart's own values (ch.Values), so
+// the response can never alias or reflect request overrides. Non-nil.
+func defaultValues(ch *chart.Chart) map[string]interface{} {
+	out := map[string]interface{}{}
+	if len(ch.Values) == 0 {
+		return out
+	}
+	b, err := json.Marshal(ch.Values)
+	if err != nil {
+		return out
+	}
+	var cp map[string]interface{}
+	if err := json.Unmarshal(b, &cp); err != nil || cp == nil {
+		return out
+	}
+	return cp
 }
 
 // splitDocs splits a multi-document manifest string preserving helm's

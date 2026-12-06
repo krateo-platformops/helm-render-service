@@ -94,6 +94,8 @@ most 256 stubs; each needs `apiVersion` and `kind` (else `400`). Without
     ],
     "valuesSchema": { /* the chart's values.schema.json */ },  // omitted when the chart ships none
     "notes": "rendered NOTES.txt",                             // omitted when absent
+    "values": { "replicas": 1 },                               // the chart's DEFAULT values (its values.yaml), never merged with the request's values; {} when none
+    "annotations": { "krateo.io/metering": "..." },            // Chart.yaml metadata.annotations; {} when none
     "lookups": [                                               // only when the request sent lookupStubs
       {"apiVersion": "github.krateo.io/v1alpha1", "kind": "Repository",
        "namespace": "default", "name": "x-repo", "stubbed": true}   // every distinct lookup, first-call order

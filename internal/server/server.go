@@ -121,6 +121,11 @@ type renderSuccess struct {
 	Objects      []render.Manifest `json:"objects"`
 	ValuesSchema json.RawMessage   `json:"valuesSchema,omitempty"`
 	Notes        *string           `json:"notes,omitempty"`
+	// Values is the chart's DEFAULT values (its own values.yaml), not merged
+	// with the request's values. Always present; {} when the chart has none.
+	Values map[string]interface{} `json:"values"`
+	// Annotations is Chart.yaml metadata.annotations. Always present; {} when none.
+	Annotations map[string]string `json:"annotations"`
 	// Lookups is present only when the request carried lookupStubs: every
 	// distinct lookup the chart made, and whether a stub answered it.
 	Lookups []render.LookupCall `json:"lookups,omitempty"`
@@ -206,6 +211,8 @@ func (s *server) handleRender(w http.ResponseWriter, r *http.Request) {
 		Objects:      result.Manifests,
 		ValuesSchema: result.ValuesSchema,
 		Notes:        result.Notes,
+		Values:       result.Values,
+		Annotations:  result.Annotations,
 		Lookups:      result.Lookups,
 		Digest:       result.Digest,
 	})
