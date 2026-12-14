@@ -94,9 +94,9 @@ type Provenance struct {
 	// Digest is the OCI manifest digest ("sha256:...") of an oci:// chart; ""
 	// for every other source.
 	Digest string
-	// TgzSHA256 is the sha256 ("sha256:<hex>") of the .tgz bytes downloaded
+	// ArchiveDigest is the sha256 ("sha256:<hex>") of the .tgz bytes downloaded
 	// from a helm repository; "" for every other source.
-	TgzSHA256 string
+	ArchiveDigest string
 	// IndexDigest is the repository index.yaml entry's own `digest`
 	// ("sha256:<hex>"), when the entry carries one. A load that has both
 	// refuses unless they agree.
@@ -259,12 +259,12 @@ func (l *Loader) loadFromRepo(ctx context.Context, spec ChartSpec) (*chart.Chart
 		return nil, Provenance{}, err
 	}
 	sum := sha256.Sum256(archive)
-	prov := Provenance{TgzSHA256: "sha256:" + hex.EncodeToString(sum[:])}
+	prov := Provenance{ArchiveDigest: "sha256:" + hex.EncodeToString(sum[:])}
 	if cv.Digest != "" {
 		prov.IndexDigest = "sha256:" + strings.TrimPrefix(strings.ToLower(strings.TrimSpace(cv.Digest)), "sha256:")
-		if prov.IndexDigest != prov.TgzSHA256 {
+		if prov.IndexDigest != prov.ArchiveDigest {
 			return nil, Provenance{}, fmt.Errorf("chart %q version %q in repository %s: the downloaded archive's sha256 is %s but the index.yaml entry's digest is %s; refusing a chart whose bytes do not match its index",
-				spec.Repo, spec.Version, base, prov.TgzSHA256, prov.IndexDigest)
+				spec.Repo, spec.Version, base, prov.ArchiveDigest, prov.IndexDigest)
 		}
 	}
 	ch, err := loader.LoadArchive(bytes.NewReader(archive))

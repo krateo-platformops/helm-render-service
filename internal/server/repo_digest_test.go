@@ -52,10 +52,10 @@ func repoBody(url string) map[string]interface{} {
 }
 
 type pinResp struct {
-	TgzSHA256   string `json:"tgzSha256"`
-	IndexDigest string `json:"indexDigest"`
-	Digest      string `json:"digest"`
-	Error       string `json:"error"`
+	ArchiveDigest string `json:"archiveDigest"`
+	IndexDigest   string `json:"indexDigest"`
+	Digest        string `json:"digest"`
+	Error         string `json:"error"`
 }
 
 func renderPins(t *testing.T, url string) (pinResp, string) {
@@ -70,15 +70,15 @@ func renderPins(t *testing.T, url string) (pinResp, string) {
 	return resp, rec.Body.String()
 }
 
-func TestRepoRenderReturnsTgzSHA256AndTheIndexDigest(t *testing.T) {
+func TestRepoRenderReturnsArchiveDigestAndTheIndexDigest(t *testing.T) {
 	tgz := packageChart(t, "demo", chartFiles(t, "demo-v1"))
 	want := "sha256:" + sha256Hex(tgz)
 
 	// The index's digest is bare hex (helm's own spelling), or carries the prefix: both agree.
 	for _, indexDigest := range []string{sha256Hex(tgz), "sha256:" + sha256Hex(tgz), strings.ToUpper(sha256Hex(tgz))} {
 		resp, body := renderPins(t, fakeRepo(t, tgz, indexDigest).URL)
-		if resp.Error != "" || resp.TgzSHA256 != want || resp.IndexDigest != want {
-			t.Errorf("index digest %q: tgzSha256 %q, indexDigest %q, error %q; want both %q\n%s", indexDigest, resp.TgzSHA256, resp.IndexDigest, resp.Error, want, body)
+		if resp.Error != "" || resp.ArchiveDigest != want || resp.IndexDigest != want {
+			t.Errorf("index digest %q: archiveDigest %q, indexDigest %q, error %q; want both %q\n%s", indexDigest, resp.ArchiveDigest, resp.IndexDigest, resp.Error, want, body)
 		}
 		if resp.Digest != "" {
 			t.Errorf("a repository chart has no OCI digest, got %q", resp.Digest)
@@ -87,13 +87,13 @@ func TestRepoRenderReturnsTgzSHA256AndTheIndexDigest(t *testing.T) {
 }
 
 // The pin is of the DOWNLOADED BYTES: the same bytes, the same sha256; other bytes, another one.
-func TestRepoTgzSHA256IsOfTheDownloadedBytes(t *testing.T) {
+func TestRepoArchiveDigestIsOfTheDownloadedBytes(t *testing.T) {
 	a := packageChart(t, "demo", chartFiles(t, "demo-v1"))
 	b := append(append([]byte{}, a...), 0) // trailing byte: still a readable archive, different bytes
 	respA, _ := renderPins(t, fakeRepo(t, a, "").URL)
 	respB, _ := renderPins(t, fakeRepo(t, b, "").URL)
-	if respA.TgzSHA256 != "sha256:"+sha256Hex(a) || respB.TgzSHA256 != "sha256:"+sha256Hex(b) || respA.TgzSHA256 == respB.TgzSHA256 {
-		t.Errorf("tgzSha256 a=%q b=%q, want the hash of each download", respA.TgzSHA256, respB.TgzSHA256)
+	if respA.ArchiveDigest != "sha256:"+sha256Hex(a) || respB.ArchiveDigest != "sha256:"+sha256Hex(b) || respA.ArchiveDigest == respB.ArchiveDigest {
+		t.Errorf("archiveDigest a=%q b=%q, want the hash of each download", respA.ArchiveDigest, respB.ArchiveDigest)
 	}
 }
 
@@ -101,8 +101,8 @@ func TestRepoTgzSHA256IsOfTheDownloadedBytes(t *testing.T) {
 func TestRepoWithoutAnIndexDigestStillReturnsTheTgzPin(t *testing.T) {
 	tgz := packageChart(t, "demo", chartFiles(t, "demo-v1"))
 	resp, body := renderPins(t, fakeRepo(t, tgz, "").URL)
-	if resp.Error != "" || resp.TgzSHA256 != "sha256:"+sha256Hex(tgz) {
-		t.Fatalf("tgzSha256 %q, error %q\n%s", resp.TgzSHA256, resp.Error, body)
+	if resp.Error != "" || resp.ArchiveDigest != "sha256:"+sha256Hex(tgz) {
+		t.Fatalf("archiveDigest %q, error %q\n%s", resp.ArchiveDigest, resp.Error, body)
 	}
 	if strings.Contains(body, `"indexDigest"`) {
 		t.Errorf("indexDigest present with no digest in the index: %s", body)
@@ -122,7 +122,7 @@ func TestRepoRefusesWhenTheIndexDigestAndTheDownloadDiffer(t *testing.T) {
 			t.Errorf("error %q does not say %q", resp.Error, part)
 		}
 	}
-	if resp.TgzSHA256 != "" || strings.Contains(body, `"objects"`) {
+	if resp.ArchiveDigest != "" || strings.Contains(body, `"objects"`) {
 		t.Errorf("a refused chart still returned a pin or objects: %s", body)
 	}
 }
@@ -143,7 +143,7 @@ func TestOtherSourcesCarryNoTgzPin(t *testing.T) {
 	srv := fakeRepo(t, tgz, "")
 	h := newHandlerWith(t, server.Config{AllowHTTP: true})
 	rec := post(t, h, "/render", map[string]interface{}{"chart": map[string]interface{}{"url": srv.URL + "/charts/demo-0.1.0.tgz"}})
-	if strings.Contains(rec.Body.String(), "tgzSha256") || strings.Contains(rec.Body.String(), "indexDigest") {
+	if strings.Contains(rec.Body.String(), "archiveDigest") || strings.Contains(rec.Body.String(), "indexDigest") {
 		t.Errorf("a bare .tgz url returned a repository pin: %.200s", rec.Body.String())
 	}
 }

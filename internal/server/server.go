@@ -133,12 +133,12 @@ type renderSuccess struct {
 	// the chart's identity for OCI sources. Omitted for non-OCI sources
 	// (inline files, .tgz URL, helm repository), whose identity is the version.
 	Digest string `json:"digest,omitempty"`
-	// TgzSHA256 is the sha256 ("sha256:<hex>") of the .tgz bytes downloaded
+	// ArchiveDigest is the sha256 ("sha256:<hex>") of the .tgz bytes downloaded
 	// from a helm repository (https:// url + chart name + version): the pin a
 	// Helm-repository blueprint is onboarded by. Omitted for every other source.
-	TgzSHA256 string `json:"tgzSha256,omitempty"`
+	ArchiveDigest string `json:"archiveDigest,omitempty"`
 	// IndexDigest is the repository index.yaml entry's own `digest`, when it
-	// has one. The render is refused if it and tgzSha256 differ.
+	// has one. The render is refused if it and archiveDigest differ.
 	IndexDigest string `json:"indexDigest,omitempty"`
 }
 
@@ -215,15 +215,15 @@ func (s *server) handleRender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, renderSuccess{
-		Objects:      result.Manifests,
-		ValuesSchema: result.ValuesSchema,
-		Notes:        result.Notes,
-		Values:       result.Values,
-		Annotations:  result.Annotations,
-		Lookups:      result.Lookups,
-		Digest:       result.Digest,
-		TgzSHA256:    result.TgzSHA256,
-		IndexDigest:  result.IndexDigest,
+		Objects:       result.Manifests,
+		ValuesSchema:  result.ValuesSchema,
+		Notes:         result.Notes,
+		Values:        result.Values,
+		Annotations:   result.Annotations,
+		Lookups:       result.Lookups,
+		Digest:        result.Digest,
+		ArchiveDigest: result.ArchiveDigest,
+		IndexDigest:   result.IndexDigest,
 	})
 }
 
@@ -288,7 +288,7 @@ func (s *server) renderOne(ctx context.Context, spec render.ChartSpec, values ma
 		return nil, err
 	}
 	res.Digest = prov.Digest
-	res.TgzSHA256 = prov.TgzSHA256
+	res.ArchiveDigest = prov.ArchiveDigest
 	res.IndexDigest = prov.IndexDigest
 	return res, nil
 }
