@@ -67,6 +67,12 @@ type Result struct {
 	// Digest is the OCI manifest digest of the pulled chart; "" for non-OCI
 	// sources. Set by the caller that loaded the chart, not by Render.
 	Digest string `json:"digest,omitempty"`
+	// TgzSHA256 is the sha256 ("sha256:<hex>") of the .tgz bytes downloaded
+	// from a helm repository; "" for every other source. Set by the caller.
+	TgzSHA256 string `json:"tgzSha256,omitempty"`
+	// IndexDigest is the repository index.yaml entry's `digest` ("sha256:<hex>")
+	// when it carries one; a load with both refuses unless they agree.
+	IndexDigest string `json:"indexDigest,omitempty"`
 }
 
 // Render renders ch against values with `helm template` semantics

@@ -133,6 +133,13 @@ type renderSuccess struct {
 	// the chart's identity for OCI sources. Omitted for non-OCI sources
 	// (inline files, .tgz URL, helm repository), whose identity is the version.
 	Digest string `json:"digest,omitempty"`
+	// TgzSHA256 is the sha256 ("sha256:<hex>") of the .tgz bytes downloaded
+	// from a helm repository (https:// url + chart name + version): the pin a
+	// Helm-repository blueprint is onboarded by. Omitted for every other source.
+	TgzSHA256 string `json:"tgzSha256,omitempty"`
+	// IndexDigest is the repository index.yaml entry's own `digest`, when it
+	// has one. The render is refused if it and tgzSha256 differ.
+	IndexDigest string `json:"indexDigest,omitempty"`
 }
 
 // chartSpec merges the three accepted chart-source spellings (chart{...},
@@ -215,6 +222,8 @@ func (s *server) handleRender(w http.ResponseWriter, r *http.Request) {
 		Annotations:  result.Annotations,
 		Lookups:      result.Lookups,
 		Digest:       result.Digest,
+		TgzSHA256:    result.TgzSHA256,
+		IndexDigest:  result.IndexDigest,
 	})
 }
 
@@ -264,7 +273,7 @@ func (s *server) handleDiff(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) renderOne(ctx context.Context, spec render.ChartSpec, values map[string]interface{}, releaseName, namespace string, stubs []render.LookupStub) (*render.Result, error) {
-	ch, digest, err := s.loader.Load(ctx, spec)
+	ch, prov, err := s.loader.LoadWithProvenance(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +287,9 @@ func (s *server) renderOne(ctx context.Context, spec render.ChartSpec, values ma
 	if err != nil {
 		return nil, err
 	}
-	res.Digest = digest
+	res.Digest = prov.Digest
+	res.TgzSHA256 = prov.TgzSHA256
+	res.IndexDigest = prov.IndexDigest
 	return res, nil
 }
 
