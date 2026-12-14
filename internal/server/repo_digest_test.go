@@ -18,7 +18,8 @@ func fakeRepo(t *testing.T, tgz []byte, indexDigest string) *httptest.Server {
 	t.Helper()
 	digestLine := ""
 	if indexDigest != "" {
-		digestLine = "      digest: " + indexDigest + "\n"
+		// Quoted, as helm writes a hex digest that could read as a number.
+		digestLine = "      digest: \"" + indexDigest + "\"\n"
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /index.yaml", func(w http.ResponseWriter, _ *http.Request) {
