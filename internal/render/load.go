@@ -3,6 +3,8 @@ package render
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -86,33 +88,60 @@ type Loader struct {
 	AllowHTTP bool
 }
 
+// Provenance is what a load can prove about the bytes it loaded, for a caller
+// that pins a chart by content rather than by name and version.
+type Provenance struct {
+	// Digest is the OCI manifest digest ("sha256:...") of an oci:// chart; ""
+	// for every other source.
+	Digest string
+	// ArchiveDigest is the sha256 ("sha256:<hex>") of the .tgz bytes downloaded
+	// from a helm repository; "" for every other source.
+	ArchiveDigest string
+	// IndexDigest is the repository index.yaml entry's own `digest`
+	// ("sha256:<hex>"), when the entry carries one. A load that has both
+	// refuses unless they agree.
+	IndexDigest string
+}
+
 // Load resolves and loads the chart designated by spec. The returned digest
 // is the OCI manifest digest of the pulled chart; it is "" for every non-OCI
 // source (inline files, .tgz URL, helm repository), whose identity is the
-// chart version.
+// chart version. LoadWithProvenance also returns a helm repository's .tgz
+// sha256.
 func (l *Loader) Load(ctx context.Context, spec ChartSpec) (*chart.Chart, string, error) {
-	if err := spec.Validate(l.AllowHTTP); err != nil {
+	ch, prov, err := l.LoadWithProvenance(ctx, spec)
+	if err != nil {
 		return nil, "", err
 	}
+	return ch, prov.Digest, nil
+}
+
+// LoadWithProvenance is Load, plus the content pins of the source: the OCI
+// manifest digest, or for a helm repository the sha256 of the downloaded .tgz
+// and the index entry's digest.
+func (l *Loader) LoadWithProvenance(ctx context.Context, spec ChartSpec) (*chart.Chart, Provenance, error) {
+	if err := spec.Validate(l.AllowHTTP); err != nil {
+		return nil, Provenance{}, err
+	}
 	var (
-		ch     *chart.Chart
-		digest string
-		err    error
+		ch   *chart.Chart
+		prov Provenance
+		err  error
 	)
 	switch {
 	case len(spec.Files) > 0:
 		ch, err = loadInline(spec.Files)
 	case strings.HasPrefix(spec.URL, "oci://"):
-		ch, digest, err = l.loadOCI(ctx, spec)
+		ch, prov.Digest, err = l.loadOCI(ctx, spec)
 	case spec.Repo != "":
-		ch, err = l.loadFromRepo(ctx, spec)
+		ch, prov, err = l.loadFromRepo(ctx, spec)
 	default:
 		ch, err = l.loadTgzURL(ctx, spec.URL)
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, Provenance{}, err
 	}
-	return ch, digest, nil
+	return ch, prov, nil
 }
 
 // loadInline builds a chart from an inline file tree.
@@ -198,30 +227,51 @@ func lastSegmentHasTag(ref string) bool {
 	return strings.Contains(last, ":")
 }
 
-// loadFromRepo resolves a chart from a classic helm repository index.
-func (l *Loader) loadFromRepo(ctx context.Context, spec ChartSpec) (*chart.Chart, error) {
+// loadFromRepo resolves a chart from a classic helm repository index. It
+// returns the sha256 of the downloaded .tgz bytes and the index entry's digest,
+// and refuses a repository whose entry names a digest the bytes do not match:
+// either the archive was swapped or the index is stale, and neither is a chart
+// to render or to pin.
+func (l *Loader) loadFromRepo(ctx context.Context, spec ChartSpec) (*chart.Chart, Provenance, error) {
 	base := strings.TrimSuffix(spec.URL, "/")
 	data, err := l.fetch(ctx, base+"/index.yaml")
 	if err != nil {
-		return nil, fmt.Errorf("fetch repo index: %w", err)
+		return nil, Provenance{}, fmt.Errorf("fetch repo index: %w", err)
 	}
 	var idx repo.IndexFile
 	if err := yaml.Unmarshal(data, &idx); err != nil {
-		return nil, fmt.Errorf("parse repo index from %s: %w", base, err)
+		return nil, Provenance{}, fmt.Errorf("parse repo index from %s: %w", base, err)
 	}
 	idx.SortEntries()
 	cv, err := idx.Get(spec.Repo, spec.Version)
 	if err != nil {
-		return nil, fmt.Errorf("chart %q version %q not found in repository %s: %w", spec.Repo, spec.Version, base, err)
+		return nil, Provenance{}, fmt.Errorf("chart %q version %q not found in repository %s: %w", spec.Repo, spec.Version, base, err)
 	}
 	if len(cv.URLs) == 0 {
-		return nil, fmt.Errorf("chart %q version %q has no download URL in repository %s", spec.Repo, spec.Version, base)
+		return nil, Provenance{}, fmt.Errorf("chart %q version %q has no download URL in repository %s", spec.Repo, spec.Version, base)
 	}
 	chartURL, err := repo.ResolveReferenceURL(base, cv.URLs[0])
 	if err != nil {
-		return nil, fmt.Errorf("resolve chart URL: %w", err)
+		return nil, Provenance{}, fmt.Errorf("resolve chart URL: %w", err)
 	}
-	return l.loadTgzURL(ctx, chartURL)
+	archive, err := l.fetch(ctx, chartURL)
+	if err != nil {
+		return nil, Provenance{}, err
+	}
+	sum := sha256.Sum256(archive)
+	prov := Provenance{ArchiveDigest: "sha256:" + hex.EncodeToString(sum[:])}
+	if cv.Digest != "" {
+		prov.IndexDigest = "sha256:" + strings.TrimPrefix(strings.ToLower(strings.TrimSpace(cv.Digest)), "sha256:")
+		if prov.IndexDigest != prov.ArchiveDigest {
+			return nil, Provenance{}, fmt.Errorf("chart %q version %q in repository %s: the downloaded archive's sha256 is %s but the index.yaml entry's digest is %s; refusing a chart whose bytes do not match its index",
+				spec.Repo, spec.Version, base, prov.ArchiveDigest, prov.IndexDigest)
+		}
+	}
+	ch, err := loader.LoadArchive(bytes.NewReader(archive))
+	if err != nil {
+		return nil, Provenance{}, fmt.Errorf("load chart archive from %s: %w", chartURL, err)
+	}
+	return ch, prov, nil
 }
 
 // loadTgzURL downloads and loads a packaged chart archive.
