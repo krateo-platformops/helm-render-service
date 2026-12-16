@@ -1,0 +1,19 @@
+name: test
+
+# The Go checks (component-go-checks), on every pull request and on every commit of main. A release tag is cut from a
+# commit of main, and the platform installer accepts a version only if its tagged commit carries its own test run.
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+jobs:
+  checks:
+    uses: krateo-platformops/.github/.github/workflows/component-go-checks.yaml@b963a32a7dc993fb2b342f4b5caed765e6ec2fea # 3.8.0
+    with:
+      module: .
+      test_args: -race -coverprofile=coverage.txt -covermode=atomic ./...
+    secrets: inherit
