@@ -92,6 +92,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("POST /render", s.handleRender)
 	mux.HandleFunc("POST /diff", s.handleDiff)
+	mux.HandleFunc("POST /inspect", s.handleInspect)
 	return mux
 }
 
@@ -225,6 +226,46 @@ func (s *server) handleRender(w http.ResponseWriter, r *http.Request) {
 		ArchiveDigest: result.ArchiveDigest,
 		IndexDigest:   result.IndexDigest,
 	})
+}
+
+// inspectRequest names the chart to look at: the same chart sources as /render
+// (chart{...}, rawTemplates, files). Nothing else is read.
+type inspectRequest struct {
+	Chart        render.ChartSpec   `json:"chart"`
+	RawTemplates map[string]string  `json:"rawTemplates,omitempty"`
+	Files        []render.ChartFile `json:"files,omitempty"`
+}
+
+// handleInspect pulls and loads the chart and says what it declares: its
+// digest(s), metadata, default values, values schema and its sandbox-values.yaml.
+// It renders nothing and checks no values, so it answers for a chart whose
+// required inputs have no default, which /render refuses before it can name
+// the chart's digest. Like /render, a chart that cannot be fetched or loaded is
+// a 200 with {error}.
+func (s *server) handleInspect(w http.ResponseWriter, r *http.Request) {
+	var req inspectRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	spec, err := renderRequest{Chart: req.Chart, RawTemplates: req.RawTemplates, Files: req.Files}.chartSpec()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := spec.Validate(s.cfg.AllowHTTP); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RenderTimeout)
+	defer cancel()
+	ch, prov, err := s.loader.LoadWithProvenance(ctx, spec)
+	if err != nil {
+		writeJSON(w, http.StatusOK, errorResponse{Error: s.renderErrorText(err, "")})
+		return
+	}
+	in := render.Inspect(ch)
+	in.Digest, in.ArchiveDigest, in.IndexDigest = prov.Digest, prov.ArchiveDigest, prov.IndexDigest
+	writeJSON(w, http.StatusOK, in)
 }
 
 type diffRequest struct {
