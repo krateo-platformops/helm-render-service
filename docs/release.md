@@ -17,9 +17,12 @@ version line — the chart's `appVersion` resolves to the same tag).
 
 1. **Merge to `main`** with PR CI green
    ([`release-pullrequest.yaml`](../.github/workflows/release-pullrequest.yaml):
-   validate-only multi-platform image build + Go checks via the shared
-   `krateo-platformops/.github` reusables, plus security scanning and docs
-   lint).
+   validate-only multi-platform image build + docs lint, and
+   [`test.yaml`](../.github/workflows/test.yaml): Go checks, both via the shared
+   `krateo-platformops/.github` reusables, plus security scanning).
+   `test.yaml` runs again on the merge commit: **wait for it before tagging**.
+   The installer accepts a version only if its tagged commit carries its own
+   test run.
 2. **Tag with plain semver — `X.Y.Z`, no `v` prefix.** Both release workflows
    trigger on `[0-9]+.[0-9]+.[0-9]+` only; a `v`-prefixed tag ships **nothing**,
    silently (it has happened here: `v0.2.0` produced no artifacts; `0.3.0` is
