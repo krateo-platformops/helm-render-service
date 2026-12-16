@@ -9,7 +9,7 @@ timestamp: 2026-08-07T00:00:00Z
 
 # API
 
-Three routes (`internal/server/server.go`): `POST /render`, `POST /diff`,
+Four routes (`internal/server/server.go`): `POST /render`, `POST /diff`, `POST /inspect`,
 `GET /healthz`. All request/response bodies are JSON. The service owns no CRDs.
 
 **The error model** — a chart that fails to *fetch, load or render* is **data,
@@ -169,6 +169,29 @@ Response `200`:
 
 A live-verified request/response pair is
 [examples/upgrade-impact-diff](../examples/upgrade-impact-diff/README.md).
+
+## `POST /inspect`
+
+Pulls and loads a chart and says what it declares, **without rendering it and without checking any values against its schema**. A chart whose
+inputs have no default (a blueprint whose inputs are the tenant's) fails `POST /render` on its own schema before the render can name its digest;
+`/inspect` names it. The request takes the same chart sources as `/render` (`chart{...}`, `rawTemplates`, top-level `files`) and nothing else.
+
+```json
+{ "chart": { "url": "oci://ghcr.io/acme/app", "version": "0.1.3" } }
+```
+
+200 body: `metadata` (`name`, `version`, `appVersion`, `description`, `annotations`), `values` (the chart's own defaults), `valuesSchema` (when the chart
+has one), `digest` (OCI), `archiveDigest` and `indexDigest` (helm repository), and the chart's sandbox file:
+
+| field | meaning |
+|---|---|
+| `sandboxValuesStatus` | `present` (a YAML map; an empty or comments-only file is present with no overrides), `none` (the chart ships no `sandbox-values.yaml`), `oversize` (over 64 KiB), `not-yaml`, `not-a-map`. The words are the blueprint sandbox runner's preflight reasons |
+| `sandboxValues` | the file as a map, only when the status is `present` and the file holds values |
+| `sandboxValuesDetail` | the size, the parser's words or the document's type for a refusal |
+
+The file name and the 64 KiB cap are the runner's own (`blueprint-sandbox-runner`, `internal/chart`), so what `/inspect` hands over is what the sandbox
+test installs with. A refused sandbox file does not refuse the chart: the digest and metadata are still answered. Like `/render`, a chart that cannot
+be fetched or loaded is `200 {"error": ...}`; a request with no chart source is a 400.
 
 ## `GET /healthz`
 
