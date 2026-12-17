@@ -37,6 +37,18 @@ See [docs/configuration.md](docs/configuration.md). Most used:
 | `config.renderTimeout` | `""` (binary default `15s`) | Per-request render timeout; one `/diff` shares a single budget across both renders. |
 | `config.allowHTTP` | `false` | Allow plain `http://` chart URLs (trusted dev only; `file://` always rejected). |
 
+## OpenAPI
+
+`GET /openapi.json` returns an OpenAPI 3.1 description of every route (`POST /render`,
+`POST /diff`, `POST /inspect`, `GET /healthz` and the document itself) with request and response
+shapes. The service has no authentication and the document says so: it is meant to be reached
+cluster-internally. `internal/server/openapi_test.go` fails when the registered routes and the
+document differ.
+
+```sh
+curl -s localhost:8080/openapi.json | jq '.paths | keys'
+```
+
 ## Examples
 
 - [examples/render-inline](examples/render-inline) — `POST /render` with an

@@ -1,0 +1,269 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "helm-render-service",
+    "version": "1.0.0",
+    "description": "Stateless helm template render, diff and inspect over JSON, with no Kubernetes client and no cluster access. The service has NO authentication: it is meant to be reached cluster-internally, and an Authorization header is accepted and ignored. A chart that fails to fetch, load or render is data, not a server error: the answer is 200 with {\"error\": \"...\"}. Only a malformed request is 400 and an oversized body 413. A request to a known path with the wrong method is answered 405 by the router, and an unknown path 404, both as plain text. The 'version' field is the version of this description, not of the service."
+  },
+  "servers": [{ "url": "/" }],
+  "security": [],
+  "paths": {
+    "/render": {
+      "post": {
+        "operationId": "render",
+        "summary": "Render a chart against values (client-only dry run)",
+        "description": "Give the chart as exactly one of: chart{url,...}, rawTemplates, or top-level files (chart.files is the same as files). Hooks are rendered and never executed; CRDs are included. Without lookupStubs every template lookup answers empty, as in helm template. The render is bounded by the render timeout (HRS_RENDER_TIMEOUT, 15s by default); a timeout answers 200 with an error.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RenderRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The rendered objects, or an error string when the chart could not be fetched, loaded or rendered (bad values against the chart's schema, a template fail, an unreachable or oversized chart, a timeout).",
+            "content": { "application/json": { "schema": { "oneOf": [{ "$ref": "#/components/schemas/RenderSuccess" }, { "$ref": "#/components/schemas/Error" }] } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "413": { "$ref": "#/components/responses/TooLarge" }
+        }
+      }
+    },
+    "/diff": {
+      "post": {
+        "operationId": "diff",
+        "summary": "Render two chart versions with the same values and diff the resulting objects",
+        "description": "values, releaseName and namespace apply to both sides, and both renders share one timeout budget. A render failure answers 200 with an error prefixed base: or head:. A 400 from validating either chart spec carries the same prefix.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DiffRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The object diff, or an error string naming the failing side.",
+            "content": { "application/json": { "schema": { "oneOf": [{ "$ref": "#/components/schemas/DiffResult" }, { "$ref": "#/components/schemas/Error" }] } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "413": { "$ref": "#/components/responses/TooLarge" }
+        }
+      }
+    },
+    "/inspect": {
+      "post": {
+        "operationId": "inspect",
+        "summary": "Say what a chart declares, without rendering it or checking any values",
+        "description": "Answers for a chart whose required inputs have no default, which /render refuses before it can name the chart's digest. Takes the same chart sources as /render and nothing else.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InspectRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "What the chart declares, or an error string when it could not be fetched or loaded.",
+            "content": { "application/json": { "schema": { "oneOf": [{ "$ref": "#/components/schemas/Inspection" }, { "$ref": "#/components/schemas/Error" }] } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "413": { "$ref": "#/components/responses/TooLarge" }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "operationId": "healthz",
+        "summary": "Liveness probe",
+        "responses": {
+          "200": { "description": "The process is serving.", "content": { "text/plain": { "schema": { "type": "string", "const": "ok\n" } } } }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "openapi",
+        "summary": "This OpenAPI 3.1 description",
+        "responses": {
+          "200": { "description": "The OpenAPI document.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "BadRequest": {
+        "description": "Malformed JSON, an invalid chart spec, a rejected URL scheme (file:// and local paths always; http:// unless HRS_ALLOW_HTTP), more than one chart source, an invalid releaseName, or invalid lookupStubs.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "TooLarge": {
+        "description": "The request body is over HRS_MAX_REQUEST_BYTES (2 MiB by default).",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": { "error": { "type": "string" } }
+      },
+      "ChartFile": {
+        "type": "object",
+        "required": ["path", "content"],
+        "description": "One file of an inline chart tree. path is relative to the chart root and may not escape it. A single shared top-level directory is stripped when there is no root-level Chart.yaml.",
+        "properties": {
+          "path": { "type": "string", "examples": ["Chart.yaml", "templates/deployment.yaml"] },
+          "content": { "type": "string" }
+        }
+      },
+      "ChartSpec": {
+        "type": "object",
+        "description": "Exactly one source: files (an inline tree); url oci://host/path[:tag]; url https://.../chart-1.2.3.tgz (or .tar.gz); or url https://repo.example.com as a helm repository base together with repo (the chart name). plain http:// is refused unless HRS_ALLOW_HTTP is set; file:// is always refused.",
+        "properties": {
+          "url": { "type": "string" },
+          "repo": { "type": "string", "description": "The chart name inside a helm repository; only with a repository base url." },
+          "version": { "type": "string", "description": "The OCI tag when the reference carries none, or the repository entry. Empty selects the latest repository entry." },
+          "files": { "type": "array", "items": { "$ref": "#/components/schemas/ChartFile" } }
+        }
+      },
+      "LookupStub": {
+        "type": "object",
+        "required": ["apiVersion", "kind"],
+        "description": "An object a chart's template lookup should see, for this one request. Nothing is applied or stored. A stub matches by apiVersion and kind; an exact name beats a wildcard (empty name or namespace). At most 256 per request.",
+        "properties": {
+          "apiVersion": { "type": "string" },
+          "kind": { "type": "string" },
+          "namespace": { "type": "string" },
+          "name": { "type": "string" },
+          "object": { "type": "object", "additionalProperties": true }
+        }
+      },
+      "RenderRequest": {
+        "type": "object",
+        "properties": {
+          "chart": { "$ref": "#/components/schemas/ChartSpec" },
+          "rawTemplates": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Inline chart tree as chart-relative path to file content." },
+          "files": { "type": "array", "items": { "$ref": "#/components/schemas/ChartFile" }, "description": "An alias for chart.files." },
+          "values": { "type": "object", "additionalProperties": true, "description": "Overlay on the chart's own values." },
+          "releaseName": { "type": "string", "description": "Validated as a helm release name. Defaults to render." },
+          "namespace": { "type": "string", "description": "Defaults to default." },
+          "lookupStubs": { "type": "array", "items": { "$ref": "#/components/schemas/LookupStub" }, "maxItems": 256 }
+        }
+      },
+      "InspectRequest": {
+        "type": "object",
+        "properties": {
+          "chart": { "$ref": "#/components/schemas/ChartSpec" },
+          "rawTemplates": { "type": "object", "additionalProperties": { "type": "string" } },
+          "files": { "type": "array", "items": { "$ref": "#/components/schemas/ChartFile" } }
+        }
+      },
+      "DiffRequest": {
+        "type": "object",
+        "required": ["base", "head"],
+        "properties": {
+          "base": { "$ref": "#/components/schemas/ChartSpec" },
+          "head": { "$ref": "#/components/schemas/ChartSpec" },
+          "values": { "type": "object", "additionalProperties": true },
+          "releaseName": { "type": "string" },
+          "namespace": { "type": "string" }
+        }
+      },
+      "Manifest": {
+        "type": "object",
+        "required": ["apiVersion", "kind", "name", "namespace", "yaml"],
+        "properties": {
+          "apiVersion": { "type": "string" },
+          "kind": { "type": "string" },
+          "name": { "type": "string" },
+          "namespace": { "type": "string", "description": "As declared by the manifest; empty when the template omits it." },
+          "yaml": { "type": "string" }
+        }
+      },
+      "LookupCall": {
+        "type": "object",
+        "required": ["apiVersion", "kind", "namespace", "name", "stubbed"],
+        "properties": {
+          "apiVersion": { "type": "string" },
+          "kind": { "type": "string" },
+          "namespace": { "type": "string" },
+          "name": { "type": "string", "description": "Empty for a list lookup." },
+          "stubbed": { "type": "boolean" }
+        }
+      },
+      "RenderSuccess": {
+        "type": "object",
+        "required": ["objects", "values", "annotations"],
+        "properties": {
+          "objects": { "type": "array", "items": { "$ref": "#/components/schemas/Manifest" }, "description": "In helm's rendering order." },
+          "valuesSchema": { "description": "The chart's values.schema.json. Omitted when the chart ships none." },
+          "notes": { "type": "string", "description": "The rendered NOTES.txt. Omitted when absent." },
+          "values": { "type": "object", "additionalProperties": true, "description": "The chart's own default values, never merged with the request's." },
+          "annotations": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Chart.yaml metadata.annotations." },
+          "lookups": { "type": "array", "items": { "$ref": "#/components/schemas/LookupCall" }, "description": "Only when the request sent lookupStubs." },
+          "digest": { "type": "string", "description": "The OCI manifest digest, sha256:...; only for an oci:// chart." },
+          "archiveDigest": { "type": "string", "description": "sha256 of the .tgz downloaded from a helm repository; only for that source." },
+          "indexDigest": { "type": "string", "description": "The repository index entry's own digest, when it has one." }
+        }
+      },
+      "Inspection": {
+        "type": "object",
+        "required": ["metadata", "values", "sandboxValuesStatus"],
+        "properties": {
+          "metadata": {
+            "type": "object",
+            "required": ["name", "version", "annotations"],
+            "properties": {
+              "name": { "type": "string" },
+              "version": { "type": "string" },
+              "appVersion": { "type": "string" },
+              "description": { "type": "string" },
+              "annotations": { "type": "object", "additionalProperties": { "type": "string" } }
+            }
+          },
+          "values": { "type": "object", "additionalProperties": true },
+          "valuesSchema": { "description": "The chart's values.schema.json, when it has one." },
+          "sandboxValues": { "type": "object", "additionalProperties": true, "description": "The chart's sandbox-values.yaml, only when its status is present and it holds values." },
+          "sandboxValuesStatus": { "type": "string", "enum": ["present", "none", "oversize", "not-yaml", "not-a-map"] },
+          "sandboxValuesDetail": { "type": "string", "description": "The size, the parser's words or the document's type, for a refusal." },
+          "digest": { "type": "string" },
+          "archiveDigest": { "type": "string" },
+          "indexDigest": { "type": "string" }
+        }
+      },
+      "ObjectRef": {
+        "type": "object",
+        "required": ["apiVersion", "kind", "name", "namespace"],
+        "properties": {
+          "apiVersion": { "type": "string" },
+          "kind": { "type": "string" },
+          "name": { "type": "string" },
+          "namespace": { "type": "string" }
+        }
+      },
+      "SchemaFieldDiff": {
+        "type": "object",
+        "required": ["added", "removed", "nowRequired", "changedDefaults"],
+        "description": "Field-level changes to values.schema.json, as dot-paths.",
+        "properties": {
+          "added": { "type": "array", "items": { "type": "string" } },
+          "removed": { "type": "array", "items": { "type": "string" } },
+          "nowRequired": { "type": "array", "items": { "type": "string" } },
+          "changedDefaults": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "DiffResult": {
+        "type": "object",
+        "required": ["added", "removed", "changed", "valuesSchemaChanged"],
+        "properties": {
+          "added": { "type": "array", "items": { "$ref": "#/components/schemas/ObjectRef" } },
+          "removed": { "type": "array", "items": { "$ref": "#/components/schemas/ObjectRef" } },
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["ref", "summary"],
+              "properties": { "ref": { "$ref": "#/components/schemas/ObjectRef" }, "summary": { "type": "string" } }
+            }
+          },
+          "valuesSchemaChanged": { "type": "boolean" },
+          "valuesSchemaDiff": { "$ref": "#/components/schemas/SchemaFieldDiff", "description": "Omitted when neither version ships a values.schema.json." }
+        }
+      }
+    }
+  }
+}
