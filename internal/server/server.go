@@ -2,7 +2,9 @@
 //
 //	POST /render  render a chart against values (client-only dry run)
 //	POST /diff    render two chart versions and diff the resulting objects
+//	POST /inspect say what a chart declares, without rendering it
 //	GET  /healthz liveness probe
+//	GET  /openapi.json the OpenAPI 3.1 description of all of these
 //
 // The service is stateless and cluster-internal: no Kubernetes client, no
 // cluster access, no exec of external binaries. Authorization headers
@@ -88,12 +90,26 @@ func New(cfg Config) http.Handler {
 		OCI:           s.cfg.OCIPuller,
 	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", s.handleHealthz)
-	mux.HandleFunc("POST /render", s.handleRender)
-	mux.HandleFunc("POST /diff", s.handleDiff)
-	mux.HandleFunc("POST /inspect", s.handleInspect)
+	mux, _ := s.newMux()
 	return mux
+}
+
+// newMux registers every route and returns the ServeMux patterns it registered
+// ("POST /render"). openapi_test.go compares that list with the OpenAPI document,
+// so a route registered anywhere but here is invisible to that test.
+func (s *server) newMux() (*http.ServeMux, []string) {
+	mux := http.NewServeMux()
+	var patterns []string
+	handle := func(pattern string, h http.HandlerFunc) {
+		patterns = append(patterns, pattern)
+		mux.HandleFunc(pattern, h)
+	}
+	handle("GET /healthz", s.handleHealthz)
+	handle("POST /render", s.handleRender)
+	handle("POST /diff", s.handleDiff)
+	handle("POST /inspect", s.handleInspect)
+	handle("GET /openapi.json", s.handleOpenAPI)
+	return mux, patterns
 }
 
 func (s *server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
