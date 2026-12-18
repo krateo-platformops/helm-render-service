@@ -12,7 +12,7 @@ on:
 
 jobs:
   checks:
-    uses: krateo-platformops/.github/.github/workflows/component-go-checks.yaml@b963a32a7dc993fb2b342f4b5caed765e6ec2fea # 3.8.0
+    uses: krateo-platformops/.github/.github/workflows/component-go-checks.yaml@e0a6187367f3f29cc5d5e0b09acd9f92899e4ca0 # 3.10.3
     with:
       module: .
       test_args: -race -coverprofile=coverage.txt -covermode=atomic ./...
