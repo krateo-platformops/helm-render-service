@@ -25,7 +25,7 @@ jobs:
   release-notes:
     # Held at 1.1.0 until 2026-12-07 19:00 UTC, because 3.8.0 fails the release run when notes fall back;
     # move to 3.8.0 after that.
-    uses: krateo-platformops/.github/.github/workflows/release-notes.yaml@f6185ef0a8161a4201217d6ce0953718fc736fe0 # 1.1.0
+    uses: krateo-platformops/.github/.github/workflows/release-notes.yaml@334316a50318859713846f018baece8ce7fb1b8e # 3.11.0
     permissions:
       contents: write # the release body and the CHANGELOG commit
       id-token: write # claude-code-action's GitHub App auth; the reusable cannot grant itself this
