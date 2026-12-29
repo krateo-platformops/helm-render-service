@@ -17,6 +17,7 @@ import (
 
 	"helm.sh/helm/v3/pkg/chartutil"
 
+	"github.com/krateo-platformops/helm-render-service/internal/render"
 	"github.com/krateo-platformops/helm-render-service/internal/server"
 )
 
@@ -31,18 +32,24 @@ func main() {
 	maxOutputBytes := envInt64("HRS_MAX_OUTPUT_BYTES", 5<<20)
 	allowHTTP := envBool("HRS_ALLOW_HTTP", false)
 
+	privateChartHosts, err := render.ParsePrivateHosts(os.Getenv("HRS_PRIVATE_CHART_HOSTS"))
+	if err != nil {
+		log.Fatalf("invalid HRS_PRIVATE_CHART_HOSTS: %v", err)
+	}
+
 	kubeVersion, err := chartutil.ParseKubeVersion(kubeVersionRaw)
 	if err != nil {
 		log.Fatalf("invalid HRS_KUBE_VERSION %q: %v", kubeVersionRaw, err)
 	}
 
 	handler := server.New(server.Config{
-		KubeVersion:     kubeVersion,
-		RenderTimeout:   renderTimeout,
-		MaxRequestBytes: maxRequestBytes,
-		MaxChartBytes:   maxChartBytes,
-		MaxOutputBytes:  maxOutputBytes,
-		AllowHTTP:       allowHTTP,
+		KubeVersion:       kubeVersion,
+		RenderTimeout:     renderTimeout,
+		MaxRequestBytes:   maxRequestBytes,
+		MaxChartBytes:     maxChartBytes,
+		MaxOutputBytes:    maxOutputBytes,
+		AllowHTTP:         allowHTTP,
+		PrivateChartHosts: privateChartHosts,
 	})
 
 	srv := &http.Server{
@@ -55,8 +62,8 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("helm-render-service listening on %s (kubeVersion=%s renderTimeout=%s maxRequestBytes=%d maxChartBytes=%d maxOutputBytes=%d allowHTTP=%t)",
-			addr, kubeVersionRaw, renderTimeout, maxRequestBytes, maxChartBytes, maxOutputBytes, allowHTTP)
+		log.Printf("helm-render-service listening on %s (kubeVersion=%s renderTimeout=%s maxRequestBytes=%d maxChartBytes=%d maxOutputBytes=%d allowHTTP=%t privateChartHosts=%q)",
+			addr, kubeVersionRaw, renderTimeout, maxRequestBytes, maxChartBytes, maxOutputBytes, allowHTTP, privateChartHosts)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("listen: %v", err)
 		}

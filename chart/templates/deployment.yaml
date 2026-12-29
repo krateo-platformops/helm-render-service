@@ -42,7 +42,7 @@ spec:
               containerPort: 8080
               protocol: TCP
           {{- $c := .Values.config }}
-          {{- if or $c.kubeVersion $c.renderTimeout $c.maxRequestBytes $c.maxChartBytes $c.maxOutputBytes $c.allowHTTP }}
+          {{- if or $c.kubeVersion $c.renderTimeout $c.maxRequestBytes $c.maxChartBytes $c.maxOutputBytes $c.allowHTTP $c.privateChartHosts }}
           env:
             {{- with $c.kubeVersion }}
             - name: HRS_KUBE_VERSION
@@ -67,6 +67,10 @@ spec:
             {{- if $c.allowHTTP }}
             - name: HRS_ALLOW_HTTP
               value: "true"
+            {{- end }}
+            {{- with $c.privateChartHosts }}
+            - name: HRS_PRIVATE_CHART_HOSTS
+              value: {{ join "," . | quote }}
             {{- end }}
           {{- end }}
           # Kubernetes probe defaults (timeoutSeconds: 1, failureThreshold: 3) kill

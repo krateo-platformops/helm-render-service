@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	neturl "net/url"
 	"path"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"helm.sh/helm/v3/pkg/chart"
@@ -21,7 +24,12 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-const defaultMaxChartBytes = 20 << 20 // 20 MiB
+const (
+	defaultMaxChartBytes = 20 << 20 // 20 MiB
+	// ociMetadataBytes is what one OCI pull may download besides the chart
+	// archive: manifest, chart config and token answers.
+	ociMetadataBytes = 4 << 20 // 4 MiB
+)
 
 // OCIPuller fetches a packaged chart archive from an OCI registry. ref is a
 // helm OCI reference without the oci:// prefix ("host/path:tag"). It returns
@@ -34,10 +42,89 @@ type OCIPuller interface {
 
 // registryPuller is the production OCIPuller (anonymous pulls, helm SDK
 // registry client). The helm client does not take a context, so the pull runs
-// in a goroutine and is abandoned when ctx expires.
-type registryPuller struct{}
+// in a goroutine, and boundedTransport ends its requests when ctx expires.
+type registryPuller struct {
+	// transport makes the connections of every request of a pull: manifest,
+	// blobs, redirects and the registry's token address. nil is the helm SDK's
+	// default transport (trusted dev mode).
+	transport http.RoundTripper
+	// maxBytes caps the chart archive.
+	maxBytes int64
+}
 
-func (registryPuller) Pull(ctx context.Context, ref string) ([]byte, string, error) {
+// httpClient is the one HTTP client of a pull. Its transport chain is the helm
+// SDK's own (retries, and plain http for a registry that answers https with
+// http) on top of p.transport, bounded by ctx and p.maxBytes as a whole.
+func (p registryPuller) httpClient(ctx context.Context) *http.Client {
+	retrying := registry.NewTransport(false)
+	if p.transport != nil {
+		retrying.Base = p.transport
+	}
+	bounded := &boundedTransport{base: plainHTTPFallback{base: retrying}, ctx: ctx, maxBytes: p.maxBytes}
+	bounded.remaining.Store(p.maxBytes + ociMetadataBytes)
+	return &http.Client{Transport: bounded}
+}
+
+// boundedTransport bounds all requests of one pull together: they end with ctx,
+// and reading fails once the response bodies exceed the remaining bytes, before
+// more of them is held in memory.
+type boundedTransport struct {
+	base      http.RoundTripper
+	ctx       context.Context
+	maxBytes  int64
+	remaining atomic.Int64
+}
+
+func (t *boundedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx, cancel := context.WithCancel(req.Context())
+	stop := context.AfterFunc(t.ctx, cancel)
+	end := func() { stop(); cancel() }
+	resp, err := t.base.RoundTrip(req.WithContext(ctx))
+	if err != nil {
+		end()
+		return nil, err
+	}
+	resp.Body = &boundedBody{ReadCloser: resp.Body, transport: t, end: end}
+	return resp, nil
+}
+
+type boundedBody struct {
+	io.ReadCloser
+	transport *boundedTransport
+	end       func()
+}
+
+func (b *boundedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if b.transport.remaining.Add(-int64(n)) < 0 {
+		return 0, fmt.Errorf("download exceeds the %d byte limit", b.transport.maxBytes)
+	}
+	return n, err
+}
+
+func (b *boundedBody) Close() error {
+	defer b.end()
+	return b.ReadCloser.Close()
+}
+
+// plainHTTPFallback repeats a request over plain http when the server answered
+// the TLS handshake in plain http. The helm SDK does this only inside its
+// default client, which a caller-supplied client replaces. Whether the host may
+// use plain http is decided by the transport underneath (guardedTransport).
+type plainHTTPFallback struct{ base http.RoundTripper }
+
+func (f plainHTTPFallback) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := f.base.RoundTrip(req)
+	var notTLS tls.RecordHeaderError
+	if req.URL.Scheme == "https" && errors.As(err, &notTLS) && string(notTLS.RecordHeader[:]) == "HTTP/" {
+		plain := req.Clone(req.Context())
+		plain.URL.Scheme = "http"
+		return f.base.RoundTrip(plain)
+	}
+	return resp, err
+}
+
+func (p registryPuller) Pull(ctx context.Context, ref string) ([]byte, string, error) {
 	type outcome struct {
 		data   []byte
 		digest string
@@ -45,7 +132,7 @@ func (registryPuller) Pull(ctx context.Context, ref string) ([]byte, string, err
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		client, err := registry.NewClient()
+		client, err := registry.NewClient(registry.ClientOptHTTPClient(p.httpClient(ctx)))
 		if err != nil {
 			done <- outcome{err: fmt.Errorf("create registry client: %w", err)}
 			return
@@ -64,6 +151,9 @@ func (registryPuller) Pull(ctx context.Context, ref string) ([]byte, string, err
 	case <-ctx.Done():
 		return nil, "", ctx.Err()
 	case o := <-done:
+		if o.err != nil && ctx.Err() != nil {
+			return nil, "", ctx.Err()
+		}
 		return o.data, o.digest, o.err
 	}
 }
@@ -83,9 +173,18 @@ type Loader struct {
 	MaxChartBytes int64
 	// AllowHTTP permits plain http:// chart URLs (tests / trusted dev
 	// environments only). file:// and local paths are always rejected. It also
-	// opts OUT of the SSRF guard (private/loopback/link-local targets become
+	// opts OUT of the address rules (private/loopback/link-local targets become
 	// reachable) — same "trusted" boundary — so it must stay false in production.
 	AllowHTTP bool
+	// PrivateHosts lists the hosts that may have a private address, for every
+	// kind of chart source, as returned by ParsePrivateHosts. A match is exact:
+	// "host" for every port, "host:port" for that port. A listed host may also
+	// use plain http behind an oci:// or https:// source. Link-local and cloud
+	// metadata addresses stay refused for a listed host.
+	PrivateHosts []string
+
+	guardedOnce sync.Once
+	guarded     *guardedTransport
 }
 
 // Provenance is what a load can prove about the bytes it loaded, for a caller
@@ -198,6 +297,11 @@ func loadInline(files []ChartFile) (*chart.Chart, error) {
 
 // loadOCI pulls a chart from an OCI registry (anonymous in v0).
 func (l *Loader) loadOCI(ctx context.Context, spec ChartSpec) (*chart.Chart, string, error) {
+	if !l.AllowHTTP {
+		if err := validateFetchURL(spec.URL, l.PrivateHosts); err != nil {
+			return nil, "", err
+		}
+	}
 	ref := strings.TrimPrefix(spec.URL, "oci://")
 	if spec.Version != "" && !lastSegmentHasTag(ref) {
 		ref += ":" + spec.Version
@@ -288,14 +392,12 @@ func (l *Loader) loadTgzURL(ctx context.Context, url string) (*chart.Chart, erro
 }
 
 func (l *Loader) fetch(ctx context.Context, url string) ([]byte, error) {
-	// SSRF guard (CWE-918 / CodeQL go/request-forgery): the chart URL is
-	// caller-supplied. Reject an IP-literal host in a private/loopback/link-local
-	// range up front; hostnames that RESOLVE to such an address are caught at
-	// dial time by ssrfGuardedClient (which also defeats DNS rebinding). The
-	// guard is production-only: AllowHTTP (tests / trusted dev) targets loopback
-	// httptest servers, so it opts out — same trust boundary as permitting http://.
+	// The chart URL is caller-supplied: reject a blocked IP literal up front.
+	// Names that RESOLVE to a blocked address are caught by the transport (see
+	// address.go). AllowHTTP (tests / trusted dev) targets loopback httptest
+	// servers, so it opts out.
 	if !l.AllowHTTP {
-		if err := validateFetchURL(url); err != nil {
+		if err := validateFetchURL(url, l.PrivateHosts); err != nil {
 			return nil, err
 		}
 	}
@@ -326,107 +428,32 @@ func (l *Loader) httpClient() *http.Client {
 		return l.HTTPClient
 	}
 	if l.AllowHTTP {
-		// Trusted dev/test mode: plain client, no SSRF dial guard (loopback
+		// Trusted dev/test mode: plain client, no address rules (loopback
 		// httptest targets are expected here).
 		return http.DefaultClient
 	}
-	return ssrfGuardedClient
+	return &http.Client{Transport: l.guardedTransport()}
 }
 
-// --- SSRF guard -----------------------------------------------------------
-//
-// helm-render-service fetches charts from a CALLER-SUPPLIED URL, which makes the
-// download a Server-Side Request Forgery sink: a caller could aim it at the
-// cluster's internal services or the cloud metadata endpoint (169.254.169.254).
-// Two layers defend it:
-//   1. validateFetchURL rejects an IP-literal host in a blocked range up front.
-//   2. ssrfGuardedClient blocks the CONNECTION at dial time to any address that
-//      resolves into a blocked range, and dials the exact IP it checked — so a
-//      hostname pointing at a private IP, and DNS rebinding (which a URL-string
-//      allowlist cannot stop), are both refused.
-
-// isBlockedIP reports whether ip is one an SSRF would target: loopback (127/8,
-// ::1), RFC1918 / ULA private (10/8, 172.16/12, 192.168/16, fc00::/7),
-// link-local (169.254/16 incl. the metadata IP, fe80::/10), unspecified, or
-// multicast.
-func isBlockedIP(ip net.IP) bool {
-	return ip == nil ||
-		ip.IsLoopback() ||
-		ip.IsPrivate() ||
-		ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() ||
-		ip.IsInterfaceLocalMulticast() ||
-		ip.IsMulticast() ||
-		ip.IsUnspecified()
-}
-
-// validateFetchURL rejects a URL whose host is an IP literal in a blocked range.
-func validateFetchURL(rawURL string) error {
-	u, err := neturl.Parse(rawURL)
-	if err != nil {
-		return fmt.Errorf("parse url %q: %w", rawURL, err)
-	}
-	host := u.Hostname()
-	if host == "" {
-		return fmt.Errorf("url %q has no host", rawURL)
-	}
-	if ip := net.ParseIP(host); ip != nil && isBlockedIP(ip) {
-		return fmt.Errorf("refusing to fetch %q: host %s is a private/loopback/link-local address (SSRF guard)", rawURL, host)
-	}
-	return nil
-}
-
-// ssrfGuardedClient is the production HTTP client for chart/index downloads:
-// standard behaviour plus the dial-time private-address block. Request-level
-// timeouts come from the caller's context, as before.
-var ssrfGuardedClient = &http.Client{
-	Transport: &http.Transport{
-		DialContext:           guardedDialContext(&net.Dialer{KeepAlive: 30 * time.Second}),
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          10,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
-	},
-}
-
-// guardedDialContext resolves the host, refuses the dial if ANY resolved IP is
-// blocked, then dials the exact IP it checked (no re-resolution → no rebinding).
-func guardedDialContext(d *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
+// guardedTransport is the transport shared by all production downloads.
+func (l *Loader) guardedTransport() *guardedTransport {
+	l.guardedOnce.Do(func() {
+		if l.guarded == nil {
+			dialer := &net.Dialer{KeepAlive: 30 * time.Second}
+			l.guarded = newGuardedTransport(l.PrivateHosts, net.DefaultResolver.LookupIPAddr, dialer.DialContext)
 		}
-		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		if len(ips) == 0 {
-			return nil, fmt.Errorf("no addresses for %q", host)
-		}
-		for _, ipa := range ips {
-			if isBlockedIP(ipa.IP) {
-				return nil, fmt.Errorf("refusing to connect to %s: %s is a private/loopback/link-local address (SSRF guard)", host, ipa.IP)
-			}
-		}
-		var lastErr error
-		for _, ipa := range ips {
-			conn, derr := d.DialContext(ctx, network, net.JoinHostPort(ipa.IP.String(), port))
-			if derr == nil {
-				return conn, nil
-			}
-			lastErr = derr
-		}
-		return nil, lastErr
-	}
+	})
+	return l.guarded
 }
 
 func (l *Loader) oci() OCIPuller {
 	if l.OCI != nil {
 		return l.OCI
 	}
-	return registryPuller{}
+	if l.AllowHTTP {
+		return registryPuller{maxBytes: l.maxBytes()}
+	}
+	return registryPuller{transport: l.guardedTransport(), maxBytes: l.maxBytes()}
 }
 
 func (l *Loader) maxBytes() int64 {

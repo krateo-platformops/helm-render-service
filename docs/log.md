@@ -11,6 +11,14 @@ timestamp: 2026-08-07T00:00:00Z
 
 Curated history, newest first.
 
+## 2026-12-29 — 0.10.0: one set of connection rules for every chart source
+
+Chart sources of every kind use the same connection rules: public addresses
+only, unless a host is listed in `config.privateChartHosts`. An installation whose
+registry has a private address lists it before upgrading. The chart
+ships an egress NetworkPolicy, on by default; a private registry needs its address
+range in `networkPolicy.extraChartDestinations` as well.
+
 ## 2026-10-01 — chart renamed to `blueprint-render-service`
 
 The chart is now `blueprint-render-service` (published at

@@ -22,7 +22,7 @@ Normally installed by the **Krateo installer** (component
 ```sh
 helm install blueprint-render-service \
   oci://ghcr.io/krateo-platformops/charts/blueprint-render-service \
-  --version 0.3.0 --namespace krateo-system
+  --version 0.10.0 --namespace krateo-system
 ```
 
 Details, snowplow wiring and the in-cluster verify: [docs/usage.md](docs/usage.md).
@@ -36,6 +36,8 @@ See [docs/configuration.md](docs/configuration.md). Most used:
 | `snowplowEndpoint.enabled` | `true` | Ship the `blueprint-render-endpoint` Secret snowplow RESTActions resolve via `endpointRef`. |
 | `config.renderTimeout` | `""` (binary default `15s`) | Per-request render timeout; one `/diff` shares a single budget across both renders. |
 | `config.allowHTTP` | `false` | Allow plain `http://` chart URLs (trusted dev only; `file://` always rejected). |
+| `config.privateChartHosts` | `[]` | Chart hosts (`host` or `host:port`) that may have a private address, for `oci://` and `https://`. |
+| `networkPolicy.enabled` | `true` | Limit outgoing connections to DNS and public port 443; further ones in `networkPolicy.extraChartDestinations`. |
 
 ## Examples
 
