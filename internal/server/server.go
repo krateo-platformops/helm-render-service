@@ -53,6 +53,9 @@ type Config struct {
 	// AllowHTTP permits plain http:// chart URLs (tests / trusted dev
 	// environments only). file:// and local paths are always rejected.
 	AllowHTTP bool
+	// PrivateChartHosts lists the chart hosts that may have a private address
+	// (see render.Loader.PrivateHosts). Default none.
+	PrivateChartHosts []string
 	// OCIPuller overrides the OCI chart pull path (tests). Defaults to the
 	// helm SDK registry client with anonymous pulls.
 	OCIPuller render.OCIPuller
@@ -85,6 +88,7 @@ func New(cfg Config) http.Handler {
 	s.loader = &render.Loader{
 		MaxChartBytes: s.cfg.MaxChartBytes,
 		AllowHTTP:     s.cfg.AllowHTTP,
+		PrivateHosts:  s.cfg.PrivateChartHosts,
 		OCI:           s.cfg.OCIPuller,
 	}
 

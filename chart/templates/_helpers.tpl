@@ -64,3 +64,33 @@ preserved). Canonical helper — identical across all Krateo charts.
 {{- printf "%s:%s" .img.repository $tag -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Fails unless the argument is an IPv4 or IPv6 range that shares no address with the
+link-local ranges 169.254.0.0/16 and fe80::/10. Two ranges overlap when they agree in
+the bits of the shorter prefix, so only the leading bits are compared.
+*/}}
+{{- define "blueprint-render-service.checkDestination" -}}
+{{- $cidr := . | toString -}}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
+{{- $lead := 0 -}}{{- $linkLocal := 0 -}}{{- $width := 0 -}}
+{{- if regexMatch (printf "^(%s\\.){3}%s/(3[0-2]|[12]?[0-9])$" $octet $octet) $cidr -}}
+{{- $octets := splitList "." $cidr -}}
+{{- $lead = add (mul (index $octets 0 | int64) 256) (index $octets 1 | int64) -}}
+{{- $linkLocal = 43518 -}}{{- /* 169.254 */ -}}
+{{- $width = 16 -}}
+{{- else if regexMatch "^([0-9a-fA-F]{1,4}:|:)[0-9a-fA-F:]*/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$" $cidr -}}
+{{- $lead = div (printf "0x0%s" (splitList ":" $cidr | first) | int64) 64 -}}
+{{- $linkLocal = 1018 -}}{{- /* the leading 10 bits of fe80 */ -}}
+{{- $width = 10 -}}
+{{- else -}}
+{{- fail (printf "networkPolicy.extraChartDestinations: %q is not a CIDR such as 10.0.0.5/32 or fd00::5/128" $cidr) -}}
+{{- end -}}
+{{- $unit := 1 -}}
+{{- range until (sub $width (min $width (splitList "/" $cidr | last | int64)) | int) -}}
+{{- $unit = mul $unit 2 -}}
+{{- end -}}
+{{- if eq (div $lead $unit) (div $linkLocal $unit) -}}
+{{- fail (printf "networkPolicy.extraChartDestinations: %q contains link-local addresses, which are never allowed; name the registry's own address or range" $cidr) -}}
+{{- end -}}
+{{- end }}

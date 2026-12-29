@@ -45,6 +45,24 @@ config:
   maxOutputBytes: ""
   # HRS_ALLOW_HTTP - allow plain http:// chart URLs (trusted dev environments only)
   allowHTTP: false
+  # HRS_PRIVATE_CHART_HOSTS - chart hosts that may have a private address, for
+  # oci:// and https:// (default none). "host" or "host:port", exact match, e.g.
+  # registry.internal:5000. Link-local addresses stay refused.
+  privateChartHosts: []
+
+# Limits the pod's outgoing connections to DNS and to port 443 of public addresses:
+# a second layer behind the service's own address check. Not rendered with
+# config.allowHTTP. Needs a network plugin that enforces NetworkPolicy.
+networkPolicy:
+  enabled: true
+  # Ports the cluster's DNS PODS listen on (UDP and TCP), not the port of their
+  # Service: 53 almost everywhere, 5353 on OpenShift, 8053 on some others.
+  dnsPorts: [53, 5353]
+  # Further chart destinations (TCP): a registry on a private address (list its host
+  # in config.privateChartHosts too) or on another port than 443, e.g.
+  # - {cidr: 10.0.0.5/32, port: 5000}
+  # A range that contains link-local addresses fails the render.
+  extraChartDestinations: []
 
 # Optional snowplow Endpoint Secret: a Secret in the release namespace whose
 # `server-url` points at this chart's Service, so snowplow RESTAction

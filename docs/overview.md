@@ -59,7 +59,9 @@ its renders.
 
 `file://` and local paths are always rejected; plain `http://` only with
 `HRS_ALLOW_HTTP=true` (trusted dev). Downloads (archives and repo indexes) are
-capped at `HRS_MAX_CHART_BYTES`.
+capped at `HRS_MAX_CHART_BYTES` while they are read. Sources of every kind may only have a public
+address, unless their host is listed in `HRS_PRIVATE_CHART_HOSTS`
+([configuration](./configuration.md#charts-from-a-private-address)).
 
 `internal/render.Render` executes the install dry-run in a goroutine (abandoned
 on deadline, panics recovered), enforces the `HRS_MAX_OUTPUT_BYTES` cap over

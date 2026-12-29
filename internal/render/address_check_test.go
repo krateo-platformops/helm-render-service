@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestValidateFetchURL asserts the up-front IP-literal SSRF guard: private,
+// TestValidateFetchURL asserts the up-front IP-literal check: private,
 // loopback, link-local, unspecified and cloud-metadata hosts are refused, while
 // ordinary public hosts pass.
 func TestValidateFetchURL(t *testing.T) {
@@ -22,8 +22,8 @@ func TestValidateFetchURL(t *testing.T) {
 		"https://[fe80::1]/chart.tgz",                    // link-local v6
 	}
 	for _, u := range blocked {
-		if err := validateFetchURL(u); err == nil {
-			t.Errorf("validateFetchURL(%q) = nil, want SSRF refusal", u)
+		if err := validateFetchURL(u, nil); err == nil {
+			t.Errorf("validateFetchURL(%q) = nil, want a refusal", u)
 		}
 	}
 	allowed := []string{
@@ -31,7 +31,7 @@ func TestValidateFetchURL(t *testing.T) {
 		"https://8.8.8.8/chart.tgz", // public IP literal
 	}
 	for _, u := range allowed {
-		if err := validateFetchURL(u); err != nil {
+		if err := validateFetchURL(u, nil); err != nil {
 			t.Errorf("validateFetchURL(%q) = %v, want nil", u, err)
 		}
 	}
@@ -41,9 +41,9 @@ func TestValidateFetchURL(t *testing.T) {
 // connection whose address resolves into a blocked range — the layer that stops
 // a public hostname pointing at a private IP and DNS rebinding.
 func TestGuardedDialContext_BlocksLoopback(t *testing.T) {
-	dial := guardedDialContext(&net.Dialer{})
-	if _, err := dial(context.Background(), "tcp", "127.0.0.1:80"); err == nil || !strings.Contains(err.Error(), "SSRF guard") {
-		t.Fatalf("dial 127.0.0.1 = %v, want SSRF-guard refusal", err)
+	dial := guardedDialContext(nil, net.DefaultResolver.LookupIPAddr, (&net.Dialer{}).DialContext)
+	if _, err := dial(context.Background(), "tcp", "127.0.0.1:80"); err == nil || !strings.Contains(err.Error(), "is not allowed") {
+		t.Fatalf("dial 127.0.0.1 = %v, want a refusal", err)
 	}
 }
 
@@ -51,9 +51,9 @@ func TestGuardedDialContext_BlocksLoopback(t *testing.T) {
 // (spec validation + fetch) in production mode (AllowHTTP=false), never issuing
 // the request.
 func TestLoad_RejectsPrivateURL(t *testing.T) {
-	l := &Loader{} // AllowHTTP=false → production SSRF guard active
+	l := &Loader{} // AllowHTTP=false → address rules active
 	_, _, err := l.Load(context.Background(), ChartSpec{URL: "https://127.0.0.1/chart.tgz"})
-	if err == nil || !strings.Contains(err.Error(), "SSRF guard") {
-		t.Fatalf("Load(private url) = %v, want SSRF-guard error", err)
+	if err == nil || !strings.Contains(err.Error(), "is not allowed") {
+		t.Fatalf("Load(private url) = %v, want a refusal", err)
 	}
 }

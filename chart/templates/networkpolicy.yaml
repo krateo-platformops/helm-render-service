@@ -1,0 +1,66 @@
+{{- /* Second layer: the service itself decides which addresses it connects to
+(docs/configuration.md). Not rendered with allowHTTP, the trusted dev mode without
+address rules. */}}
+{{- if and .Values.networkPolicy.enabled (not .Values.config.allowHTTP) }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "blueprint-render-service.fullname" . }}
+  labels:
+    {{- include "blueprint-render-service.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "blueprint-render-service.selectorLabels" . | nindent 6 }}
+  policyTypes: ["Egress"]
+  egress:
+    {{- /* A rule without ports would allow every port. */}}
+    {{- if not .Values.networkPolicy.dnsPorts }}
+    {{- fail "networkPolicy.dnsPorts must list at least one port" }}
+    {{- end }}
+    # DNS, without a destination on purpose: the resolver may be a pod in any
+    # namespace, a node-local cache on a link-local address, or a server outside the
+    # cluster, and some network plugins do not match pods or nodes by ipBlock.
+    - ports:
+        {{- range .Values.networkPolicy.dnsPorts }}
+        - {protocol: UDP, port: {{ . }}}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    # Chart sources on public addresses.
+    - ports:
+        - {protocol: TCP, port: 443}
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 168.63.129.16/32
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.0.0.0/24
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - ::/127
+              - 64:ff9b:1::/48
+              - 2001::/32
+              - fc00::/7
+              - fe80::/10
+              - fec0::/10
+              - ff00::/8
+    {{- range .Values.networkPolicy.extraChartDestinations }}
+    {{- include "blueprint-render-service.checkDestination" .cidr }}
+    - ports:
+        - {protocol: TCP, port: {{ .port }}}
+      to:
+        - ipBlock:
+            cidr: {{ .cidr | quote }}
+    {{- end }}
+{{- end }}

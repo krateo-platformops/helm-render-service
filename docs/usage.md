@@ -22,7 +22,7 @@ component needs no extra `componentValues`). Nothing to do by hand.
 ```sh
 helm install blueprint-render-service \
   oci://ghcr.io/krateo-platformops/charts/blueprint-render-service \
-  --version 0.3.0 --namespace krateo-system
+  --version 0.10.0 --namespace krateo-system
 ```
 
 This creates a Deployment and a ClusterIP Service on port `8080`, plus (by

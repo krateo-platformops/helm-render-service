@@ -162,6 +162,64 @@
           "title": "HRS_ALLOW_HTTP",
           "description": "Allow plain http:// chart URLs (trusted dev environments only).",
           "default": false
+        },
+        "privateChartHosts": {
+          "type": "array",
+          "title": "HRS_PRIVATE_CHART_HOSTS",
+          "description": "Chart hosts that may have a private address, for oci:// and https:// (binary default none). Each entry is host or host:port, exact match. Link-local addresses stay refused.",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "title": "Network policy",
+      "description": "Limits the pod's outgoing connections to DNS and to port 443 of public addresses. Not rendered with config.allowHTTP.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Create the NetworkPolicy",
+          "description": "On unless set to false."
+        },
+        "dnsPorts": {
+          "type": "array",
+          "title": "DNS ports",
+          "description": "Ports the cluster's DNS pods listen on (UDP and TCP), not the port of their Service. At least one; chart default 53 and 5353.",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        },
+        "extraChartDestinations": {
+          "type": "array",
+          "title": "Further chart destinations",
+          "description": "Registries on a private address (their host belongs in config.privateChartHosts too) or on another port than 443.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "cidr",
+              "port"
+            ],
+            "properties": {
+              "cidr": {
+                "type": "string",
+                "title": "Address range",
+                "description": "CIDR, e.g. 10.0.0.5/32. A range that contains link-local addresses fails the render."
+              },
+              "port": {
+                "type": "integer",
+                "title": "TCP port",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            }
+          }
         }
       }
     },
