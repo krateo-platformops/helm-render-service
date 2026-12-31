@@ -9,8 +9,8 @@ timestamp: 2026-08-07T00:00:00Z
 
 # API
 
-Four routes (`internal/server/server.go`): `POST /render`, `POST /diff`, `POST /inspect`,
-`GET /healthz`. All request/response bodies are JSON. The service owns no CRDs.
+Five routes (`internal/server/server.go`): `POST /render`, `POST /diff`, `POST /inspect`,
+`GET /healthz`, `GET /openapi.json`. All request/response bodies are JSON. The service owns no CRDs.
 
 **The error model** — a chart that fails to *fetch, load or render* is **data,
 not a server error**: the response is `200` with `{"error": "…"}` (so snowplow
@@ -196,3 +196,11 @@ be fetched or loaded is `200 {"error": ...}`; a request with no chart source is 
 ## `GET /healthz`
 
 Returns `200` with body `ok` (text/plain). Used by both chart probes.
+
+## `GET /openapi.json`
+
+An OpenAPI 3.1 description of every route above, with request and response shapes and the
+`200 {"error": ...}` model. It declares no security, because the service has none: an
+`Authorization` header is accepted and ignored. The document is `internal/server/openapi.json`,
+embedded in the binary; `internal/server/openapi_test.go` fails when it and the routes
+`newMux` registers differ. Change a route and the document together.
