@@ -3,6 +3,7 @@ module github.com/krateo-platformops/helm-render-service
 go 1.26.0
 
 require (
+	github.com/gobuffalo/flect v1.0.3 // core-provider's version: see internal/render/resource.go
 	helm.sh/helm/v3 v3.21.4
 	k8s.io/apimachinery v0.36.2
 	k8s.io/client-go v0.36.2

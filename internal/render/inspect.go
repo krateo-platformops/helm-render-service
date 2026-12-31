@@ -53,6 +53,16 @@ type Inspection struct {
 	Digest              string `json:"digest,omitempty"`
 	ArchiveDigest       string `json:"archiveDigest,omitempty"`
 	IndexDigest         string `json:"indexDigest,omitempty"`
+	// Plural is the resource core-provider serves for this chart under
+	// composition.krateo.io. "" when it serves none.
+	Plural string `json:"plural"`
+	// PluralDetail says why Plural is "".
+	PluralDetail string `json:"pluralDetail,omitempty"`
+	// CRDs are the CustomResourceDefinitions in the chart's crds/ directory and
+	// in those of its packaged subcharts. Never nil: [] when there are none.
+	CRDs []CRD `json:"crds"`
+	// CRDsErrors names what is in a crds/ directory and not in CRDs, and why.
+	CRDsErrors []CRDError `json:"crdsErrors,omitempty"`
 }
 
 // Inspect reads what ch declares. It never renders a template and never
@@ -69,6 +79,8 @@ func Inspect(ch *chart.Chart) *Inspection {
 			in.Metadata.Annotations[k] = v
 		}
 	}
+	in.Plural, in.PluralDetail = blueprintResource(ch)
+	in.CRDs, in.CRDsErrors = shippedCRDs(ch)
 	if len(ch.Schema) > 0 && json.Valid(ch.Schema) {
 		in.ValuesSchema = json.RawMessage(ch.Schema)
 	}

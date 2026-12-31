@@ -1,7 +1,7 @@
 ---
 type: API
 title: helm-render-service — API
-description: The HTTP+JSON contract — POST /render (four chart sources), POST /diff (object diff + field-level valuesSchemaDiff), GET /healthz, and the 200-error model.
+description: The HTTP+JSON contract — POST /render (four chart sources), POST /diff (object diff + field-level valuesSchemaDiff), POST /inspect (what a chart declares), GET /healthz, and the 200-error model.
 resource: oci://ghcr.io/krateo-platformops/charts/blueprint-render-service
 tags: [api, http, render, diff]
 timestamp: 2026-08-07T00:00:00Z
@@ -189,7 +189,24 @@ has one), `digest` (OCI), `archiveDigest` and `indexDigest` (helm repository), a
 | `sandboxValues` | the file as a map, only when the status is `present` and the file holds values |
 | `sandboxValuesDetail` | the size, the parser's words or the document's type for a refusal |
 
-The file name and the 64 KiB cap are the runner's own (`blueprint-sandbox-runner`, `internal/chart`), so what `/inspect` hands over is what the sandbox
+And what the chart becomes in a cluster:
+
+| field | meaning |
+|---|---|
+| `plural` | the resource core-provider serves for this chart under `composition.krateo.io`, for example `webapps` for the chart `web-app`: the same name, from the same library. `""` when it can serve none |
+| `pluralDetail` | only when needed: why `plural` is empty (`name` or `version` in `Chart.yaml` is not a string, such as an unquoted `version: 1.0`), or Kubernetes refuses the name that follows from it (it begins with a digit, or the kind is longer than 59 characters) |
+| `crds` | the CRDs the chart ships, as `{group, plural, kind, scope, versions, file}`; `versions` are the served ones. Always a list, `[]` when there are none |
+| `crdsErrors` | only when something was left out of `crds`: `{file, message}` for a file or document that is not readable YAML, is meant as a CRD but is not a v1 `CustomResourceDefinition`, lacks a required name, or is over a limit. The rest of the answer is not affected, and another kind of object in `crds/` is not an error |
+
+`crds` holds what Helm installs as CRDs: the `.yaml`, `.yml` and `.json` files in the chart's `crds/` directory and in those of the subcharts packaged
+with it. Three things to know:
+
+- **A CRD in `templates/` is not listed.** Helm installs it as an ordinary object of the release, but it exists only once the chart is rendered, and
+  `/inspect` renders nothing. Move the file to `crds/` to have it named here, or read the objects of `POST /render`.
+- A subchart that a `condition` or a tag switches off is listed too: whether it is installed depends on the values of the installation.
+- Limits: 5 MiB of CRD files together, 1000 CRDs, 100 errors.
+
+The sandbox file's name and the 64 KiB cap are the runner's own (`blueprint-sandbox-runner`, `internal/chart`), so what `/inspect` hands over is what the sandbox
 test installs with. A refused sandbox file does not refuse the chart: the digest and metadata are still answered. Like `/render`, a chart that cannot
 be fetched or loaded is `200 {"error": ...}`; a request with no chart source is a 400.
 

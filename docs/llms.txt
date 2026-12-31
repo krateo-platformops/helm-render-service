@@ -5,7 +5,7 @@ docs/index.md: the map — what helm-render-service is + links to the whole bund
 docs/overview.md: what it does and how it works — client-only render pipeline, four chart sources, guardrails, zero-cluster-access posture
 docs/usage.md: install via the Krateo installer (portal feature) or direct helm install oci://…; snowplow Endpoint wiring; local run
 docs/configuration.md: the whole config surface — HRS_* env vars + every chart value
-docs/api.md: the HTTP contract — POST /render, POST /diff (valuesSchemaDiff), GET /healthz, the 200-error model
+docs/api.md: the HTTP contract — POST /render, POST /diff (valuesSchemaDiff), POST /inspect (metadata, defaults, resource plural, shipped CRDs), GET /healthz, the 200-error model
 docs/examples.md: index of the runnable examples
 docs/release.md: how a release ships — one plain-semver tag drives image + chart
 docs/log.md: curated history

@@ -11,6 +11,12 @@ timestamp: 2026-08-07T00:00:00Z
 
 Curated history, newest first.
 
+## 2026-12-31 — 0.11.0: inspect names the resource and the CRDs
+
+`POST /inspect` answers two more fields: `plural`, the resource core-provider
+serves for the chart, and `crds`, the CRDs the chart ships in `crds/`, its
+subcharts included. Nothing else in the answer changes ([api](./api.md)).
+
 ## 2026-12-29 — 0.10.0: one set of connection rules for every chart source
 
 Chart sources of every kind use the same connection rules: public addresses
