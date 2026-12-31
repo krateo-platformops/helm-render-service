@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strings"
 	"testing"
 
@@ -127,6 +128,47 @@ func TestInspectErrors(t *testing.T) {
 	}
 	if rec := post(t, h, "/inspect", map[string]interface{}{}); rec.Code != http.StatusBadRequest {
 		t.Errorf("no chart: status %d, want 400", rec.Code)
+	}
+}
+
+// A reader tells "ships no CRDs" from "a service that does not say" by the
+// field being there, so both fields are looked for in the bytes sent.
+func TestInspectNamesTheResourceAndTheCRDs(t *testing.T) {
+	crd := render.ChartFile{Path: "crds/things.yaml", Content: "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: things.example.com}\nspec:\n  group: example.com\n  scope: Namespaced\n  names: {plural: things, kind: Thing}\n  versions: [{name: v1, served: true, storage: true}]\n"}
+	broken := render.ChartFile{Path: "crds/broken.yaml", Content: "a: [unclosed\n"}
+	for _, c := range []struct {
+		name  string
+		extra []render.ChartFile
+		want  []string
+	}{
+		{"none", nil, []string{`"plural":"appwithrepoes"`, `"crds":[]`}},
+		{"one", []render.ChartFile{crd}, []string{`"crds":[{"group":"example.com","plural":"things","kind":"Thing","scope":"Namespaced","versions":["v1"],"file":"app-with-repo/crds/things.yaml"}]`}},
+		{"only a broken one", []render.ChartFile{broken}, []string{`"plural":"appwithrepoes"`, `"crds":[]`, `"crdsErrors":[{"file":"app-with-repo/crds/broken.yaml"`}},
+	} {
+		tgz := packageChart(t, "app-with-repo", appWithRepo(c.extra...))
+		h := newHandlerWith(t, server.Config{OCIPuller: &fakeOCIPuller{charts: map[string][]byte{"ghcr.io/acme/app-with-repo:0.1.3": tgz}}})
+		rec := post(t, h, "/inspect", map[string]interface{}{"chart": map[string]interface{}{"url": "oci://ghcr.io/acme/app-with-repo", "version": "0.1.3"}})
+		body := rec.Body.String()
+		for _, w := range append(c.want, `"digest":"`+fakeDigest(tgz)+`"`, `"sandboxValuesStatus":"none"`) {
+			if rec.Code != http.StatusOK || !strings.Contains(body, w) {
+				t.Errorf("%s: status %d, no %s in %s", c.name, rec.Code, w, body)
+			}
+		}
+		if len(c.extra) > 0 {
+			continue
+		}
+		var answer map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Fatal(err)
+		}
+		keys := []string{}
+		for k := range answer {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		if got := strings.Join(keys, " "); got != "crds digest metadata plural sandboxValuesStatus values valuesSchema" {
+			t.Errorf("%s: the answer's fields are %s", c.name, got)
+		}
 	}
 }
 

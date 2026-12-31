@@ -2,6 +2,7 @@
 //
 //	POST /render  render a chart against values (client-only dry run)
 //	POST /diff    render two chart versions and diff the resulting objects
+//	POST /inspect say what a chart declares, without rendering it
 //	GET  /healthz liveness probe
 //
 // The service is stateless and cluster-internal: no Kubernetes client, no
@@ -241,7 +242,8 @@ type inspectRequest struct {
 }
 
 // handleInspect pulls and loads the chart and says what it declares: its
-// digest(s), metadata, default values, values schema and its sandbox-values.yaml.
+// digest(s), metadata, default values, values schema, sandbox-values.yaml, the
+// resource it is served as and the CRDs it ships.
 // It renders nothing and checks no values, so it answers for a chart whose
 // required inputs have no default, which /render refuses before it can name
 // the chart's digest. Like /render, a chart that cannot be fetched or loaded is
